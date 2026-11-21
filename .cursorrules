@@ -1,0 +1,8 @@
+# AI Agent Rules for Finn
+Refer to AGENTS.md for full architectural invariants, coding conventions, and verification commands.
+
+Key Rules:
+1. No SQLAlchemy or Alembic. Local DB uses DuckDB raw SQL; Server uses asyncpg raw SQL.
+2. Transactions must match account currency. Cross-currency on a single account is disabled.
+3. Local DuckDB is the single source of truth for sync.
+4. Run `pytest` and `ruff check .` before concluding any edit.
