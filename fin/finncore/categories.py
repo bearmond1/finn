@@ -6,7 +6,7 @@ from typing import Optional
 
 import duckdb
 
-from fincore.models import Category
+from finncore.models import Category
 
 
 def list_categories(

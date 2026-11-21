@@ -8,7 +8,7 @@ from typing import Optional
 
 import httpx
 
-from fincore.database import get_rates_cache_path
+from finncore.database import get_rates_cache_path
 
 _BASE_URL = "https://open.er-api.com/v6/latest/{base}"
 _CACHE_TTL = 86400  # 24 hours in seconds

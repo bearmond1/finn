@@ -6,10 +6,10 @@ from typing import Annotated, Optional
 
 import typer
 
-from fincore.categories_seed import seed_categories
-from fincore.database import get_connection
-from fincore.exports import export_csv, export_json, export_parquet
-from fincli.utils import console, error, print_json, success
+from finncore.categories_seed import seed_categories
+from finncore.database import get_connection
+from finncore.exports import export_csv, export_json, export_parquet
+from finncli.utils import console, error, print_json, success
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(

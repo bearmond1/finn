@@ -9,7 +9,7 @@ from typing import Optional
 
 import duckdb
 
-from fincore.models import Transaction, TransactionType
+from finncore.models import Transaction, TransactionType
 
 
 def add_transaction(

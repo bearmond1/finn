@@ -7,19 +7,19 @@ from typing import Annotated, Optional
 
 import typer
 
-from fincore.accounts import get_last_created_account, list_accounts, resolve_account
-from fincore.categories import list_categories, resolve_category
-from fincore.categories_seed import get_default_category, seed_categories
-from fincore.database import get_connection
-from fincore.exchange_rates import fetch_rate
-from fincore.models import TransactionType
-from fincore.transactions import (
+from finncore.accounts import get_last_created_account, list_accounts, resolve_account
+from finncore.categories import list_categories, resolve_category
+from finncore.categories_seed import get_default_category, seed_categories
+from finncore.database import get_connection
+from finncore.exchange_rates import fetch_rate
+from finncore.models import TransactionType
+from finncore.transactions import (
     add_transaction,
     delete_transaction,
     edit_transaction,
     list_transactions,
 )
-from fincli.utils import console, error, print_json, print_table, success, warn
+from finncli.utils import console, error, print_json, print_table, success, warn
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(

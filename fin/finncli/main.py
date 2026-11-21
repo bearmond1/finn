@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import typer
 
-from fincli.commands import accounts, categories, transactions, export as export_cmd
+from finncli.commands import accounts, categories, transactions, export as export_cmd
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
 app = typer.Typer(
-    name="fin",
+    name="finn",
     help="Personal Finance CLI — manage accounts, categories, and transactions.",
     add_completion=True,
     no_args_is_help=True,

@@ -7,7 +7,7 @@ from typing import Optional
 
 import duckdb
 
-from fincore.models import Account, AccountType
+from finncore.models import Account, AccountType
 
 
 def create_account(

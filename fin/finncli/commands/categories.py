@@ -5,7 +5,7 @@ from typing import Annotated, Optional
 
 import typer
 
-from fincore.categories import (
+from finncore.categories import (
     archive_category,
     build_category_tree,
     create_category,
@@ -15,9 +15,9 @@ from fincore.categories import (
     resolve_category,
     search_categories,
 )
-from fincore.categories_seed import seed_categories
-from fincore.database import get_connection
-from fincli.utils import console, error, print_json, print_table, success
+from finncore.categories_seed import seed_categories
+from finncore.database import get_connection
+from finncli.utils import console, error, print_json, print_table, success
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(
