@@ -9,26 +9,26 @@ import duckdb
 
 
 def get_data_dir() -> Path:
-    """Return the platform-appropriate data directory for fin."""
+    """Return the platform-appropriate data directory for finn."""
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "fin"
+    return base / "finn"
 
 
 def get_config_dir() -> Path:
-    """Return the platform-appropriate config directory for fin."""
+    """Return the platform-appropriate config directory for finn."""
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / "fin"
+    return base / "finn"
 
 
 def get_db_path() -> Path:
-    """Return the path to fin.db, creating parent dirs as needed."""
-    db_path = get_data_dir() / "fin.db"
+    """Return the path to finn.db, creating parent dirs as needed."""
+    db_path = get_data_dir() / "finn.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return db_path
 

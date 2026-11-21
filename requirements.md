@@ -15,17 +15,17 @@ A personal finance logging system starting as a **local Python CLI**, evolving i
 
 ```mermaid
 flowchart TD
-    Core["fincore/\nPython package\n(models, business logic)"]
+    Core["finncore/\nPython package\n(models, business logic)"]
 
-    CLI["fincli/\nTyper CLI\n(offline-first)"]
-    API["finapi/\nFastAPI server"]
+    CLI["finncli/\nTyper CLI\n(offline-first)"]
+    API["finnapi/\nFastAPI server"]
 
     Schema["OpenAPI schema\nauto-generated"]
     Codegen["openapi-typescript\nCI step"]
-    TSClient["@fin/api-client\ntyped TS package"]
+    TSClient["@finn/api-client\ntyped TS package"]
 
-    Web["fin-web/\nReact + Vite"]
-    Mobile["fin-mobile/\nReact Native + Expo"]
+    Web["finn-web/\nReact + Vite"]
+    Mobile["finn-mobile/\nReact Native + Expo"]
 
     DuckDB["DuckDB\n(local file)"]
     PG["PostgreSQL\n(server)"]
@@ -34,7 +34,7 @@ flowchart TD
     Core --> API
     CLI --> DuckDB
     API --> PG
-    CLI -->|"fin sync push/pull"| API
+    CLI -->|"finn sync push/pull"| API
 
     API --> Schema
     Schema --> Codegen
@@ -52,11 +52,11 @@ flowchart TD
 
 ```
 fin/
-├── fincore/          # Python package: models, DB, business logic
-├── fincli/           # Python CLI (Typer), depends on fincore
-├── finapi/           # FastAPI server, depends on fincore
-├── fin-web/          # React + Vite web app
-├── fin-mobile/       # React Native + Expo
+├── finncore/         # Python package: models, DB, business logic
+├── finncli/          # Python CLI (Typer), depends on finncore
+├── finnapi/          # FastAPI server, depends on finncore
+├── finn-web/         # React + Vite web app
+├── finn-mobile/      # React Native + Expo
 ├── packages/
 │   └── api-client/   # Auto-generated TypeScript client (never edit manually)
 └── scripts/
@@ -73,14 +73,14 @@ fin/
 | CLI framework | **Typer** | Click-based; auto-docs; interactive prompts |
 | **Local DB** | **DuckDB** | In-process, no daemon, analytical SQL, Python-native, Parquet export |
 | **Local ORM / query** | **DuckDB Python API** (no SQLAlchemy) | DuckDB has its own clean Python interface |
-| DB migrations (local) | **Custom migration runner** or **yoyo-migrations** | DuckDB doesn't use Alembic |
+| DB migrations (local & server) | **Custom migration runner** | Numbered `.sql` files; zero extra dependencies |
 | API framework | **FastAPI** | Auto OpenAPI schema; async; Pydantic v2 |
 | Server DB | **PostgreSQL** | Production-grade; mirrors DuckDB schema |
-| Server ORM | **SQLAlchemy 2.0 + Alembic** | Standard for PostgreSQL |
+| **Server driver / query** | **asyncpg (no SQLAlchemy)** | High-performance async connection pool; raw SQL mirrors DuckDB pattern |
 | Web UI | **React + Vite + TypeScript** | |
-| Mobile | **React Native + Expo** | Shares `@fin/api-client` with web |
+| Mobile | **React Native + Expo** | Shares `@finn/api-client` with web |
 | API client (TS) | **openapi-typescript** + **openapi-fetch** | Auto-generated from FastAPI schema |
-| Data validation | **Pydantic v2** | Shared between fincore and finapi |
+| Data validation | **Pydantic v2** | Shared between finncore and finnapi |
 | Exchange rates | **open.er-api.com** (free tier) | 1,500 req/month free; fetch once daily |
 
 > [!NOTE]
@@ -150,7 +150,7 @@ Full identity provider you run yourself. Industry-grade SSO, social login, RBAC.
 
 ### Auth Decision
 
-**Use FastAPI-Users.** It's the right fit: Python-native, zero cost, no vendor dependency, and more than sufficient for a personal finance app. Add email-based password reset only when you actually need it.
+**Use lightweight self-hosted JWT (`PyJWT` + `bcrypt`).** Zero ORM dependency, simple, runs on asyncpg directly, stores users in PostgreSQL `users` table.
 
 ---
 
@@ -402,60 +402,60 @@ Transfers
 
 | ID | Category | Requirement |
 |---|---|---|
-| NFR-01 | **Local Storage** | DuckDB file at `~/.local/share/fin/fin.db` (XDG-compliant) |
+| NFR-01 | **Local Storage** | DuckDB file at `~/.local/share/finn/finn.db` (XDG-compliant) |
 | NFR-02 | **Portability** | CLI runs on macOS, Linux, Windows |
 | NFR-03 | **Performance** | Not a concern. Target load is ~5 transactions/day; optimize for simplicity, not speed |
 | NFR-04 | **Data Integrity** | All writes use DB transactions; no partial saves |
 | NFR-05 | **Privacy** | Local DB file is not encrypted by default |
 | NFR-06 | **Sync Security** | All server communication over TLS; JWT auth |
-| NFR-07 | **Schema Versioning** | Local DB migrations via custom runner; server via Alembic |
+| NFR-07 | **Schema Versioning** | Local DB and server migrations via custom runner (numbered SQL files) |
 | NFR-08 | **API Design** | REST (JSON); versioned under `/api/v1/`; OpenAPI always current |
 | NFR-09 | **Export Stability** | Export schema is versioned and backward-compatible |
-| NFR-10 | **Extensibility** | `fincore` is importable as a standalone Python package |
+| NFR-10 | **Extensibility** | `finncore` is importable as a standalone Python package |
 
 ---
 
 ## CLI UX Requirements
 
-- `FR-CLI-01` Commands follow: `fin <resource> <verb> [options]`
+- `FR-CLI-01` Commands follow: `finn <resource> <verb> [options]`
   ```bash
-  fin account add
-  fin account list
+  finn account add
+  finn account list
 
-  fin category list
-  fin category add --name "Side Projects" --parent "Income"
+  finn category list
+  finn category add --name "Side Projects" --parent "Income"
 
-  fin transaction add --type expense --amount 12.50 --currency EUR \
+  finn transaction add --type expense --amount 12.50 --currency EUR \
       --category "Food:Groceries" --location "Rewe, Berlin"
 
-  fin transaction add --type expense --amount 50 --currency USD \
+  finn transaction add --type expense --amount 50 --currency USD \
       --account "EUR Wallet" --target-amount 47.30  # manual FX override
 
-  fin transaction list --from 2026-10-01 --to 2026-10-31
-  fin transaction list --currency USD
+  finn transaction list --from 2026-10-01 --to 2026-10-31
+  finn transaction list --currency USD
 
-  fin export csv --from 2026-01-01 > transactions.csv
-  fin export json > backup.json
-  fin export parquet > transactions.parquet
+  finn export csv --from 2026-01-01 > transactions.csv
+  finn export json > backup.json
+  finn export parquet > transactions.parquet
 
-  fin sync push
-  fin sync pull
-  fin sync pull --full
+  finn sync push
+  finn sync pull
+  finn sync pull --full
 
-  fin auth login
-  fin auth logout
+  finn auth login
+  finn auth logout
   ```
 - `FR-CLI-02` Interactive prompts when required fields are omitted
 - `FR-CLI-03` `--json` flag on all commands for machine-readable output
 - `FR-CLI-04` `--dry-run` flag on destructive operations
-- `FR-CLI-05` Config at `~/.config/fin/config.toml` (server URL, default currency, etc.)
+- `FR-CLI-05` Config at `~/.config/finn/config.toml` (server URL, default currency, etc.)
 - `FR-CLI-06` Colored output; disable with `NO_COLOR=1` or `--no-color`
 
 ---
 
 ## Server / API Requirements
 
-- `FR-API-01` Auth via **FastAPI-Users**: registration, login, JWT access + refresh tokens
+- `FR-API-01` Auth via **self-hosted JWT**: registration, login, JWT access tokens
 - `FR-API-02` Multi-user: each user's data is isolated at DB level
 - `FR-API-03` CRUD endpoints mirror all CLI operations
 - `FR-API-04` `GET /api/v1/export/json`, `/export/csv`, `/export/parquet` for raw data download
