@@ -110,7 +110,6 @@ async def create_transaction(
 ) -> TransactionResponse:
     pool = await get_pool()
     txn_id = req.id or uuid.uuid4()
-    converted_amount = req.converted_amount or (req.amount * req.exchange_rate)
 
     now_local = datetime.now().astimezone()
     txn_date = req.date
@@ -131,6 +130,19 @@ async def create_transaction(
     attachments_json = json.dumps(req.attachments) if req.attachments else None
 
     async with pool.acquire() as conn:
+        acc_currency = await conn.fetchval(
+            "SELECT currency FROM accounts WHERE user_id = $1 AND id = $2",
+            user.id,
+            req.account_id,
+        )
+        if not acc_currency:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+        if req.currency.upper() != acc_currency.upper():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Transaction currency '{req.currency.upper()}' must match account currency '{acc_currency.upper()}'.",
+            )
+
         row = await conn.fetchrow(
             """
             INSERT INTO transactions (
@@ -157,9 +169,9 @@ async def create_transaction(
             user.id,
             req.type.value,
             req.amount,
-            req.currency.upper(),
-            req.exchange_rate,
-            converted_amount,
+            acc_currency.upper(),
+            Decimal("1"),
+            req.amount,
             req.account_id,
             req.to_account_id,
             req.category_id,
@@ -210,6 +222,32 @@ async def update_transaction(
     user: UserOut = Depends(get_current_user),
 ) -> TransactionResponse:
     pool = await get_pool()
+
+    async with pool.acquire() as conn:
+        current_txn = await conn.fetchrow(
+            "SELECT account_id, currency FROM transactions WHERE user_id = $1 AND id = $2",
+            user.id,
+            txn_id,
+        )
+        if not current_txn:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+
+        target_acc_id = req.account_id or current_txn["account_id"]
+        target_currency = (req.currency or current_txn["currency"]).upper()
+
+        acc_currency = await conn.fetchval(
+            "SELECT currency FROM accounts WHERE user_id = $1 AND id = $2",
+            user.id,
+            target_acc_id,
+        )
+        if not acc_currency:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+        if target_currency != acc_currency.upper():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Transaction currency '{target_currency}' must match account currency '{acc_currency.upper()}'.",
+            )
+
     updates = []
     params = [user.id, txn_id]
     idx = 3
@@ -222,17 +260,13 @@ async def update_transaction(
         updates.append(f"amount = ${idx}")
         params.append(req.amount)
         idx += 1
+        updates.append(f"converted_amount = ${idx}")
+        params.append(req.amount)
+        idx += 1
+        updates.append("exchange_rate = 1")
     if req.currency is not None:
         updates.append(f"currency = ${idx}")
         params.append(req.currency.upper())
-        idx += 1
-    if req.exchange_rate is not None:
-        updates.append(f"exchange_rate = ${idx}")
-        params.append(req.exchange_rate)
-        idx += 1
-    if req.converted_amount is not None:
-        updates.append(f"converted_amount = ${idx}")
-        params.append(req.converted_amount)
         idx += 1
     if req.account_id is not None:
         updates.append(f"account_id = ${idx}")

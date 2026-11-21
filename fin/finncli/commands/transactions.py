@@ -120,9 +120,14 @@ def transaction_add(
     account_id = str(resolved_acc.id)
     account_currency = resolved_acc.currency
 
-    # 4. Resolve Currency (default: account's currency)
-    if currency is None:
-        currency = account_currency
+    # 4. Resolve Currency (must match account currency)
+    if currency is not None and currency.upper() != account_currency.upper():
+        conn.close()
+        error(
+            f"Transaction currency '{currency.upper()}' does not match account '{resolved_acc.name}' currency '{account_currency.upper()}'."
+        )
+        raise typer.Exit(1)
+    currency = account_currency
 
     # 5. Destination Account if transfer
     to_account_id = None
@@ -173,23 +178,10 @@ def transaction_add(
     offset = now_local.strftime("%z")
     tz_str = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else offset
 
-    # 8. Exchange rate
+    # 8. Single currency: exchange rate is 1.0, converted amount = amount
     tags_list = [t.strip() for t in tags.split(",")] if tags else []
-
-    if target_amount is not None:
-        rate = Decimal(str(target_amount)) / Decimal(str(amount))
-        converted = Decimal(str(target_amount))
-    elif account_currency.upper() == currency.upper():
-        rate = Decimal("1")
-        converted = Decimal(str(amount))
-    else:
-        fetched_rate = fetch_rate(
-            base=currency.upper(),
-            target=account_currency.upper(),
-            offline_warning_fn=warn,
-        )
-        rate = Decimal(str(fetched_rate))
-        converted = Decimal(str(amount)) * rate
+    rate = Decimal("1")
+    converted = Decimal(str(amount))
 
     txn = add_transaction(
         conn,

@@ -227,31 +227,16 @@ This means the server is a **durable backup + remote access layer**, not an auth
 
 ---
 
-## Architecture Decision — Exchange Rates (OD-5)
+## Architecture Decision — Currency Handling (OD-5)
 
-```
-transaction add --amount 50 --currency USD --account EUR-account
-```
+**Policy: Single Currency per Account.**
 
-**Default flow:**
-1. App fetches today's USD→EUR rate from `open.er-api.com` (cached locally for 24 h)
-2. Calculated `exchange_rate` is shown to user before confirming
-3. User confirms or overrides manually
+Transactions must use the native currency of their associated account. Cross-currency transactions on a single account are disabled.
 
-**Manual override:**
-```
-# Specify the actual amount charged to the account directly
-fin transaction add --amount 50 --currency USD --account EUR-account --target-amount 47.30
-# exchange_rate is back-calculated as 47.30 / 50 = 0.946
-```
-
-**Stored fields per transaction:**
-- `amount` = original amount in original currency (e.g. 50 USD)
-- `currency` = original currency (USD)
-- `exchange_rate` = rate at entry time (e.g. 0.946)
-- `converted_amount` (derived = amount × exchange_rate = 47.30 EUR) — stored for query efficiency
-
-Rate cache lives in `~/.config/fin/rates_cache.json`. If offline, last cached rate is used with a warning.
+- On `finn transaction add`: currency defaults to and must match the account's currency.
+- `exchange_rate` is fixed at `1.0`.
+- `converted_amount` equals `amount`.
+- If user needs to track spending in another currency, they maintain an account denominated in that currency (e.g. "EUR Wallet", "USD Account").
 
 ---
 
@@ -358,13 +343,10 @@ Transfers
 - `FR-TXN-09` Backdate transactions (user-supplied date, not system date)
 - `FR-TXN-10` Optionally record a location (name and/or GPS coordinates)
 
-### F4 — Multi-Currency
-- `FR-CUR-01` Each transaction stores its own currency + exchange rate at time of entry
-- `FR-CUR-02` Exchange rate fetched from open.er-api.com once per day, cached locally
-- `FR-CUR-03` User can override with a manual `--target-amount`; rate is back-calculated
-- `FR-CUR-04` If offline, last cached rate is used with a visible warning
-- `FR-CUR-05` `converted_amount` is stored alongside `amount` for efficient queries
-- `FR-CUR-06` Cross-currency transfers record rate in both directions
+### F4 — Currency Handling
+- `FR-CUR-01` Transactions must use the currency of their associated account
+- `FR-CUR-02` Cross-currency entries on a single account are disabled
+- `FR-CUR-03` `converted_amount` equals `amount`, `exchange_rate` is fixed to 1.0
 
 ### F5 — Data Export (Open Data API)
 - `FR-EXP-01` Export all transactions as **CSV**
@@ -505,5 +487,5 @@ flowchart LR
 | OD-2 | Mobile | ✅ **React Native + Expo** |
 | OD-3 | Auth | ✅ **FastAPI-Users** (self-hosted JWT) |
 | OD-4 | Sync conflict strategy | ✅ **Single-active-device; local wins; warn on cross-device conflict** |
-| OD-5 | Exchange rates | ✅ **Daily fetch (open.er-api.com) + manual target-amount override** |
+| OD-5 | Currency policy | ✅ **Single currency per account; cross-currency transactions disabled** |
 | OD-6 | Hosting | ⏳ Decide when Phase 2 starts — **Fly.io + Vercel** (free) or **Hetzner + Vercel** (€4/mo) |

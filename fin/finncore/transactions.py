@@ -34,9 +34,16 @@ def add_transaction(
     longitude: Optional[float] = None,
 ) -> Transaction:
     """Insert a new transaction and return the Transaction model."""
+    # Enforce transaction currency matches account currency
+    acc_row = conn.execute("SELECT currency FROM accounts WHERE id = ?", [account_id]).fetchone()
+    if acc_row and acc_row[0].upper() != currency.upper():
+        raise ValueError(
+            f"Transaction currency '{currency.upper()}' must match account currency '{acc_row[0].upper()}'"
+        )
+
     txn_id = str(uuid.uuid4())
-    if converted_amount is None:
-        converted_amount = amount * exchange_rate
+    exchange_rate = Decimal("1")
+    converted_amount = amount
 
     # Automatic date, time, timezone, and timestamp_unix
     now = datetime.now().astimezone()
@@ -98,7 +105,8 @@ def add_transaction(
 
 
 def get_transaction(conn: duckdb.DuckDBPyConnection, txn_id: str) -> Transaction:
-    """Fetch a single transaction by ID."""
+    """Fetch a single transaction by ID or prefix."""
+    raw = txn_id.strip()
     row = conn.execute(
         """
         SELECT id, type, amount, currency, exchange_rate, converted_amount,
@@ -108,10 +116,26 @@ def get_transaction(conn: duckdb.DuckDBPyConnection, txn_id: str) -> Transaction
                created_at, updated_at, is_deleted
         FROM transactions WHERE id = ?
         """,
-        [txn_id],
+        [raw],
     ).fetchone()
     if row is None:
-        raise ValueError(f"Transaction '{txn_id}' not found")
+        prefix_rows = conn.execute(
+            """
+            SELECT id, type, amount, currency, exchange_rate, converted_amount,
+                   account_id, to_account_id, category_id,
+                   date, time, timezone, timestamp_unix, payee, note, tags,
+                   attachments, location_name, latitude, longitude,
+                   created_at, updated_at, is_deleted
+            FROM transactions WHERE id LIKE ?
+            """,
+            [f"{raw}%"],
+        ).fetchall()
+        if len(prefix_rows) == 1:
+            row = prefix_rows[0]
+        elif len(prefix_rows) > 1:
+            raise ValueError(f"Ambiguous transaction ID prefix '{raw}'.")
+    if row is None:
+        raise ValueError(f"Transaction '{raw}' not found")
     return _row_to_transaction(row)
 
 
@@ -203,15 +227,18 @@ def edit_transaction(
     if amount is not None:
         updates.append("amount = ?")
         params.append(str(amount))
+        updates.append("converted_amount = ?")
+        params.append(str(amount))
+        updates.append("exchange_rate = ?")
+        params.append("1")
     if currency is not None:
+        acc_row = conn.execute("SELECT currency FROM accounts WHERE id = ?", [str(current.account_id)]).fetchone()
+        if acc_row and acc_row[0].upper() != currency.upper():
+            raise ValueError(
+                f"Transaction currency '{currency.upper()}' must match account currency '{acc_row[0].upper()}'"
+            )
         updates.append("currency = ?")
         params.append(currency.upper())
-    if exchange_rate is not None:
-        updates.append("exchange_rate = ?")
-        params.append(str(exchange_rate))
-    if converted_amount is not None:
-        updates.append("converted_amount = ?")
-        params.append(str(converted_amount))
     if category_id is not None:
         updates.append("category_id = ?")
         params.append(category_id)
@@ -237,12 +264,12 @@ def edit_transaction(
     updates.append("updated_at = ?")
     params.append(datetime.utcnow().isoformat())
 
-    params.append(txn_id)
+    params.append(str(current.id))
     conn.execute(
         f"UPDATE transactions SET {', '.join(updates)} WHERE id = ?",
         params,
     )
-    return get_transaction(conn, txn_id)
+    return get_transaction(conn, str(current.id))
 
 
 def delete_transaction(
