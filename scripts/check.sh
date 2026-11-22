@@ -10,4 +10,10 @@ ruff format --check .
 echo "==> Running pytest test suite..."
 pytest
 
+echo "==> Checking API client build..."
+npm --prefix packages/api-client run build
+
+echo "==> Checking mobile TypeScript..."
+npm --prefix apps/mobile run typecheck
+
 echo "==> All checks passed!"

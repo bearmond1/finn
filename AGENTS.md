@@ -15,6 +15,8 @@ Finn is an offline-first personal finance platform starting as a Python CLI, evo
 
 ### Directory Structure
 ```
+apps/
+└── mobile/           # Expo React Native app (offline SQLite, zero ORM, sync client)
 fin/
 ├── finncore/         # Models, DuckDB logic, migrations, categories seed
 ├── finncli/          # Typer CLI subcommands (account, category, transaction, export, auth, sync)

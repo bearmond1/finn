@@ -1,0 +1,430 @@
+import React, { useState, useCallback } from 'react';
+import {
+  StyleSheet,
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  ScrollView,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
+
+import { listAccounts, createAccount } from '../db/repo';
+import { Account, AccountType } from '../db/types';
+
+const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
+  { type: 'checking', label: 'Checking', icon: '💳' },
+  { type: 'savings', label: 'Savings', icon: '🏦' },
+  { type: 'credit', label: 'Credit Card', icon: '💳' },
+  { type: 'cash', label: 'Cash Wallet', icon: '💵' },
+  { type: 'investment', label: 'Investment', icon: '📈' },
+];
+
+export default function AccountsScreen() {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [modalVisible, setModalVisible] = useState(false);
+
+  // New account form state
+  const [name, setName] = useState('');
+  const [type, setType] = useState<AccountType>('checking');
+  const [currency, setCurrency] = useState('USD');
+  const [initialBalanceStr, setInitialBalanceStr] = useState('0');
+  const [note, setNote] = useState('');
+
+  const loadAccounts = useCallback(() => {
+    try {
+      const accs = listAccounts(true);
+      setAccounts(accs);
+    } catch (e: any) {
+      console.error('Error loading accounts:', e);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAccounts();
+    }, [loadAccounts])
+  );
+
+  const handleCreate = () => {
+    if (!name.trim()) {
+      Alert.alert('Validation Error', 'Account name is required.');
+      return;
+    }
+    const curr = currency.trim().toUpperCase();
+    if (curr.length !== 3) {
+      Alert.alert('Validation Error', 'Currency must be a 3-letter code (e.g. USD, EUR).');
+      return;
+    }
+    const initialBal = parseFloat(initialBalanceStr);
+    if (isNaN(initialBal)) {
+      Alert.alert('Validation Error', 'Invalid initial balance.');
+      return;
+    }
+
+    const typeObj = ACCOUNT_TYPES.find((t) => t.type === type);
+
+    try {
+      createAccount({
+        name: name.trim(),
+        type,
+        currency: curr,
+        initial_balance: initialBal,
+        icon: typeObj?.icon || '💳',
+        note: note.trim() || undefined,
+      });
+
+      // Reset
+      setName('');
+      setCurrency('USD');
+      setInitialBalanceStr('0');
+      setNote('');
+      setModalVisible(false);
+      loadAccounts();
+    } catch (e: any) {
+      Alert.alert('Error Creating Account', e.message || 'Unknown error');
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Accounts</Text>
+          <TouchableOpacity style={styles.addBtn} onPress={() => setModalVisible(true)}>
+            <Text style={styles.addBtnText}>+ Add Account</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Account List */}
+        <FlatList
+          data={accounts}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          renderItem={({ item }) => (
+            <View style={styles.accountCard}>
+              <View style={styles.cardLeft}>
+                <View style={styles.accountIconBox}>
+                  <Text style={styles.accountIcon}>{item.icon || '💳'}</Text>
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={styles.accountName}>{item.name}</Text>
+                  <Text style={styles.accountType}>
+                    {item.type.toUpperCase()} • {item.currency}
+                  </Text>
+                  {item.note && <Text style={styles.accountNote}>{item.note}</Text>}
+                </View>
+              </View>
+
+              <View style={styles.cardRight}>
+                <Text style={styles.balanceText}>
+                  {item.currency} {(item.balance || 0).toFixed(2)}
+                </Text>
+                <Text style={styles.initialText}>
+                  Init: {Number(item.initial_balance).toFixed(2)}
+                </Text>
+              </View>
+            </View>
+          )}
+        />
+
+        {/* Create Account Modal */}
+        <Modal visible={modalVisible} animationType="slide" transparent>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>New Account</Text>
+
+              <ScrollView keyboardShouldPersistTaps="handled">
+                <Text style={styles.fieldLabel}>Account Name</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Chase Sapphire, Cash, Revolut"
+                  placeholderTextColor="#ADB5BD"
+                  value={name}
+                  onChangeText={setName}
+                />
+
+                <Text style={styles.fieldLabel}>Account Type</Text>
+                <View style={styles.typeRow}>
+                  {ACCOUNT_TYPES.map((t) => (
+                    <TouchableOpacity
+                      key={t.type}
+                      style={[styles.typeChip, type === t.type && styles.typeChipActive]}
+                      onPress={() => setType(t.type)}>
+                      <Text style={styles.typeChipIcon}>{t.icon}</Text>
+                      <Text
+                        style={[
+                          styles.typeChipText,
+                          type === t.type && styles.typeChipTextActive,
+                        ]}>
+                        {t.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <View style={styles.twoColumn}>
+                  <View style={styles.col}>
+                    <Text style={styles.fieldLabel}>Currency</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="USD"
+                      placeholderTextColor="#ADB5BD"
+                      value={currency}
+                      onChangeText={(v) => setCurrency(v.toUpperCase())}
+                      maxLength={3}
+                      autoCapitalize="characters"
+                    />
+                  </View>
+
+                  <View style={styles.col}>
+                    <Text style={styles.fieldLabel}>Initial Balance</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="0.00"
+                      placeholderTextColor="#ADB5BD"
+                      value={initialBalanceStr}
+                      onChangeText={setInitialBalanceStr}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </View>
+
+                <Text style={styles.fieldLabel}>Note (Optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Emergency fund, travel budget"
+                  placeholderTextColor="#ADB5BD"
+                  value={note}
+                  onChangeText={setNote}
+                />
+
+                <View style={styles.modalActions}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setModalVisible(false)}>
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={styles.createBtn} onPress={handleCreate}>
+                    <Text style={styles.createBtnText}>Create Account</Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
+  container: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  addBtn: {
+    backgroundColor: '#007AFF',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+  },
+  addBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  listContent: {
+    paddingBottom: 100,
+    gap: 12,
+  },
+  accountCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+    shadowColor: '#000',
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  cardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  accountIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#F1F3F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  accountIcon: {
+    fontSize: 22,
+  },
+  cardInfo: {
+    flex: 1,
+  },
+  accountName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#212529',
+  },
+  accountType: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  accountNote: {
+    fontSize: 11,
+    color: '#ADB5BD',
+    marginTop: 2,
+  },
+  cardRight: {
+    alignItems: 'flex-end',
+  },
+  balanceText: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  initialText: {
+    fontSize: 11,
+    color: '#868E96',
+    marginTop: 2,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '85%',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#212529',
+    marginBottom: 16,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#495057',
+    marginBottom: 6,
+    marginTop: 10,
+  },
+  input: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#DEE2E6',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 15,
+    color: '#212529',
+  },
+  typeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  typeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#CED4DA',
+    backgroundColor: '#FFFFFF',
+  },
+  typeChipActive: {
+    backgroundColor: '#212529',
+    borderColor: '#212529',
+  },
+  typeChipIcon: {
+    marginRight: 4,
+    fontSize: 12,
+  },
+  typeChipText: {
+    fontSize: 12,
+    color: '#495057',
+    fontWeight: '500',
+  },
+  typeChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  twoColumn: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  col: {
+    flex: 1,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 24,
+    marginBottom: 16,
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    backgroundColor: '#E9ECEF',
+  },
+  cancelBtnText: {
+    color: '#495057',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  createBtn: {
+    flex: 2,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    backgroundColor: '#007AFF',
+  },
+  createBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+});
