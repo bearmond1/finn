@@ -1,4 +1,5 @@
 """Account CRUD operations."""
+
 from __future__ import annotations
 
 import uuid
@@ -219,6 +220,7 @@ def resolve_account(conn: duckdb.DuckDBPyConnection, query: str) -> Account:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
 
 def _row_to_account(row: tuple) -> Account:
     """Map a DB row (without balance) to an Account."""

@@ -1,4 +1,5 @@
 """CLI commands for authentication."""
+
 from __future__ import annotations
 
 from typing import Annotated, Optional
@@ -9,7 +10,6 @@ import typer
 from finncli.config import (
     get_auth_token,
     get_server_url,
-    load_config,
     set_auth_token,
     set_server_url,
 )
@@ -26,7 +26,9 @@ app = typer.Typer(
 @app.command("register", context_settings=CONTEXT_SETTINGS)
 def auth_register(
     email: Annotated[Optional[str], typer.Option("--email", "-e", help="Account email")] = None,
-    password: Annotated[Optional[str], typer.Option("--password", "-p", help="Account password")] = None,
+    password: Annotated[
+        Optional[str], typer.Option("--password", "-p", help="Account password")
+    ] = None,
     server: Annotated[Optional[str], typer.Option("--server", "-s", help="Server URL")] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:
@@ -65,7 +67,9 @@ def auth_register(
 @app.command("login", context_settings=CONTEXT_SETTINGS)
 def auth_login(
     email: Annotated[Optional[str], typer.Option("--email", "-e", help="Account email")] = None,
-    password: Annotated[Optional[str], typer.Option("--password", "-p", help="Account password")] = None,
+    password: Annotated[
+        Optional[str], typer.Option("--password", "-p", help="Account password")
+    ] = None,
     server: Annotated[Optional[str], typer.Option("--server", "-s", help="Server URL")] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:

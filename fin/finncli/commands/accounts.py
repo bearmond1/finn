@@ -1,4 +1,5 @@
 """CLI commands for account management."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -6,6 +7,7 @@ from typing import Annotated, Optional
 
 import typer
 
+from finncli.utils import console, error, print_json, print_table, success
 from finncore.accounts import (
     archive_account,
     create_account,
@@ -16,7 +18,6 @@ from finncore.accounts import (
 from finncore.categories_seed import seed_categories
 from finncore.database import get_connection
 from finncore.models import AccountType
-from finncli.utils import console, error, print_json, print_table, success
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(
@@ -51,12 +52,20 @@ def account_add(
     ] = None,
     currency: Annotated[
         Optional[str],
-        typer.Option("--currency", "-c", help="ISO 4217 currency code", autocompletion=complete_currency),
+        typer.Option(
+            "--currency", "-c", help="ISO 4217 currency code", autocompletion=complete_currency
+        ),
     ] = None,
-    initial_balance: Annotated[float, typer.Option("--initial-balance", "-b", help="Opening balance")] = 0.0,
-    color: Annotated[Optional[str], typer.Option("--color", help="Hex color (e.g. #FF5733)")] = None,
+    initial_balance: Annotated[
+        float, typer.Option("--initial-balance", "-b", help="Opening balance")
+    ] = 0.0,
+    color: Annotated[
+        Optional[str], typer.Option("--color", help="Hex color (e.g. #FF5733)")
+    ] = None,
     icon: Annotated[Optional[str], typer.Option("--icon", help="Emoji or icon name")] = None,
-    note: Annotated[Optional[str], typer.Option("--note", "-N", help="Optional account note")] = None,
+    note: Annotated[
+        Optional[str], typer.Option("--note", "-N", help="Optional account note")
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:
     """Add a new account."""
@@ -106,7 +115,9 @@ def account_list(
         return
 
     if not accounts:
-        console.print("[dim]No accounts found. Use [bold]fin account add[/bold] to create one.[/dim]")
+        console.print(
+            "[dim]No accounts found. Use [bold]fin account add[/bold] to create one.[/dim]"
+        )
         return
 
     rows = [
@@ -145,8 +156,12 @@ def account_edit(
     color: Annotated[Optional[str], typer.Option("--color", help="New color")] = None,
     icon: Annotated[Optional[str], typer.Option("--icon", help="New icon")] = None,
     note: Annotated[Optional[str], typer.Option("--note", "-N", help="New note")] = None,
-    currency: Annotated[Optional[str], typer.Option("--currency", "-c", help="New currency")] = None,
-    initial_balance: Annotated[Optional[float], typer.Option("--initial-balance", "-b", help="New opening balance")] = None,
+    currency: Annotated[
+        Optional[str], typer.Option("--currency", "-c", help="New currency")
+    ] = None,
+    initial_balance: Annotated[
+        Optional[float], typer.Option("--initial-balance", "-b", help="New opening balance")
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:
     """Edit an account's details."""
@@ -188,7 +203,9 @@ def account_archive(
     try:
         resolved = resolve_account(conn, account)
         if dry_run:
-            console.print(f"[dim][dry-run] Would {action} account {resolved.name} ({resolved.id})[/dim]")
+            console.print(
+                f"[dim][dry-run] Would {action} account {resolved.name} ({resolved.id})[/dim]"
+            )
             conn.close()
             return
 

@@ -1,4 +1,5 @@
 """Transactions API router."""
+
 from __future__ import annotations
 
 import json
@@ -211,7 +212,9 @@ async def get_transaction(
             txn_id,
         )
         if not row:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
+            )
         return _map_row(row)
 
 
@@ -230,7 +233,9 @@ async def update_transaction(
             txn_id,
         )
         if not current_txn:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
+            )
 
         target_acc_id = req.account_id or current_txn["account_id"]
         target_currency = (req.currency or current_txn["currency"]).upper()
@@ -333,7 +338,9 @@ async def update_transaction(
             *params,
         )
         if res == "UPDATE 0":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
+            )
 
     return await get_transaction(txn_id, user)
 
@@ -351,6 +358,8 @@ async def delete_transaction(
             txn_id,
         )
         if res == "UPDATE 0":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
+            )
 
     return await get_transaction(txn_id, user)

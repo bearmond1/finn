@@ -1,4 +1,5 @@
 """Tests for FastAPI OpenAPI contracts and endpoints."""
+
 from __future__ import annotations
 
 from fastapi.testclient import TestClient

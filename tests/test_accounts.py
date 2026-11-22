@@ -1,8 +1,8 @@
 """Tests for account operations."""
+
 from __future__ import annotations
 
 from decimal import Decimal
-import pytest
 
 from finncore.accounts import (
     archive_account,
@@ -31,7 +31,13 @@ def test_create_and_get_account(db):
 
 
 def test_list_accounts_and_resolve(db):
-    create_account(db, name="Savings", type=AccountType.savings, currency="EUR", initial_balance=Decimal("500"))
+    create_account(
+        db,
+        name="Savings",
+        type=AccountType.savings,
+        currency="EUR",
+        initial_balance=Decimal(500),
+    )
     accounts = list_accounts(db)
     assert len(accounts) >= 1
 

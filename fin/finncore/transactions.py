@@ -1,4 +1,5 @@
 """Transaction CRUD operations."""
+
 from __future__ import annotations
 
 import json
@@ -232,7 +233,9 @@ def edit_transaction(
         updates.append("exchange_rate = ?")
         params.append("1")
     if currency is not None:
-        acc_row = conn.execute("SELECT currency FROM accounts WHERE id = ?", [str(current.account_id)]).fetchone()
+        acc_row = conn.execute(
+            "SELECT currency FROM accounts WHERE id = ?", [str(current.account_id)]
+        ).fetchone()
         if acc_row and acc_row[0].upper() != currency.upper():
             raise ValueError(
                 f"Transaction currency '{currency.upper()}' must match account currency '{acc_row[0].upper()}'"
@@ -287,6 +290,7 @@ def delete_transaction(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
 
 def _row_to_transaction(row: tuple) -> Transaction:
     """Map a DB row to a Transaction model."""

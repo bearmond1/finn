@@ -1,23 +1,23 @@
 """CLI commands for category management."""
+
 from __future__ import annotations
 
 from typing import Annotated, Optional
 
 import typer
 
+from finncli.utils import console, error, print_json, print_table, success
 from finncore.categories import (
     archive_category,
     build_category_tree,
     create_category,
     edit_category,
-    get_category_path_map,
     list_categories,
     resolve_category,
     search_categories,
 )
 from finncore.categories_seed import seed_categories
 from finncore.database import get_connection
-from finncli.utils import console, error, print_json, print_table, success
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(
@@ -115,7 +115,9 @@ def category_search(
     conn.close()
 
     if json_output:
-        print_json([{"id": str(c.id), "name": c.name, "path": p, "icon": c.icon} for c, p in matches])
+        print_json(
+            [{"id": str(c.id), "name": c.name, "path": p, "icon": c.icon} for c, p in matches]
+        )
         return
 
     if not matches:
@@ -148,7 +150,9 @@ def category_search(
 @app.command("add", context_settings=CONTEXT_SETTINGS)
 def category_add(
     name: Annotated[Optional[str], typer.Option("--name", "-n", help="Category name")] = None,
-    parent: Annotated[Optional[str], typer.Option("--parent", "-p", help="Parent category ID or name")] = None,
+    parent: Annotated[
+        Optional[str], typer.Option("--parent", "-p", help="Parent category ID or name")
+    ] = None,
     icon: Annotated[Optional[str], typer.Option("--icon", help="Emoji icon")] = None,
     color: Annotated[Optional[str], typer.Option("--color", help="Hex color")] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
@@ -215,7 +219,9 @@ def category_archive(
     try:
         resolved = resolve_category(conn, category)
         if dry_run:
-            console.print(f"[dim][dry-run] Would {action} category {resolved.name} ({resolved.id})[/dim]")
+            console.print(
+                f"[dim][dry-run] Would {action} category {resolved.name} ({resolved.id})[/dim]"
+            )
             conn.close()
             return
 

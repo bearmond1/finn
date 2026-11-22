@@ -1,4 +1,5 @@
 """Typer root app for finn CLI."""
+
 from __future__ import annotations
 
 import typer
@@ -7,9 +8,11 @@ from finncli.commands import (
     accounts,
     auth,
     categories,
-    export as export_cmd,
     sync,
     transactions,
+)
+from finncli.commands import (
+    export as export_cmd,
 )
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}

@@ -1,12 +1,13 @@
 """Configuration management for finn CLI (~/.config/finn/config.toml)."""
+
 from __future__ import annotations
 
+import tomllib
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 import tomli_w
-import tomllib
 
 from finncore.database import get_config_dir
 

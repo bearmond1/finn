@@ -1,7 +1,6 @@
 """Tests for category operations."""
-from __future__ import annotations
 
-import pytest
+from __future__ import annotations
 
 from finncore.categories import (
     create_category,
@@ -31,7 +30,9 @@ def test_resolve_category(db):
 
 def test_create_and_search_custom_category(db):
     parent = resolve_category(db, "Food & Dining")
-    new_cat = create_category(db, name="Artisan Bakery", parent_id=str(parent.id), icon="🥖")
+    new_cat = create_category(
+        db, name="Artisan Bakery", parent_id=str(parent.id), icon="🥖"
+    )
     assert new_cat.name == "Artisan Bakery"
     assert new_cat.parent_id == parent.id
 

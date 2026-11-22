@@ -1,9 +1,9 @@
 """CLI commands for cloud sync."""
+
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
-from typing import Annotated, Optional
+from typing import Annotated
 
 import httpx
 import typer
@@ -37,7 +37,9 @@ def _get_auth_headers() -> dict[str, str]:
 
 @app.command("push", context_settings=CONTEXT_SETTINGS)
 def sync_push(
-    force: Annotated[bool, typer.Option("--force", "-f", help="Force push, overwriting cross-device conflict")] = False,
+    force: Annotated[
+        bool, typer.Option("--force", "-f", help="Force push, overwriting cross-device conflict")
+    ] = False,
     json_output: Annotated[bool, typer.Option("--json", help="Output result as JSON")] = False,
 ) -> None:
     """Upload local changes to the cloud server."""
@@ -182,7 +184,9 @@ def sync_push(
 
 @app.command("pull", context_settings=CONTEXT_SETTINGS)
 def sync_pull(
-    full: Annotated[bool, typer.Option("--full", help="Full download & restore into local DB")] = False,
+    full: Annotated[
+        bool, typer.Option("--full", help="Full download & restore into local DB")
+    ] = False,
     json_output: Annotated[bool, typer.Option("--json", help="Output result as JSON")] = False,
 ) -> None:
     """Download changes from the cloud server into the local database."""
@@ -314,13 +318,15 @@ def sync_pull(
     set_last_sync_at(data["server_time"])
 
     if json_output:
-        print_json({
-            "status": "ok",
-            "pulled_accounts": len(accounts),
-            "pulled_categories": len(categories),
-            "pulled_transactions": len(transactions),
-            "server_time": data["server_time"],
-        })
+        print_json(
+            {
+                "status": "ok",
+                "pulled_accounts": len(accounts),
+                "pulled_categories": len(categories),
+                "pulled_transactions": len(transactions),
+                "server_time": data["server_time"],
+            }
+        )
     else:
         success(
             f"Pull complete ({'full restore' if full else 'incremental'}): "
@@ -367,11 +373,17 @@ def sync_status(
 
     console.print(f"Device ID: [bold cyan]{device_id}[/bold cyan]")
     console.print(f"Server URL: [cyan]{server_url}[/cyan]")
-    console.print(f"Auth status: {'[green]Logged in[/green]' if token else '[dim red]Not logged in[/dim red]'}")
+    console.print(
+        f"Auth status: {'[green]Logged in[/green]' if token else '[dim red]Not logged in[/dim red]'}"
+    )
     console.print(f"Last sync time: [yellow]{last_sync or 'Never'}[/yellow]")
     if remote_state:
         last_dev = remote_state.get("last_push_device_id")
         last_at = remote_state.get("last_push_at")
-        console.print(f"Server last push from: [dim]{last_dev or 'None'}[/dim] at [dim]{last_at or 'None'}[/dim]")
+        console.print(
+            f"Server last push from: [dim]{last_dev or 'None'}[/dim] at [dim]{last_at or 'None'}[/dim]"
+        )
         if last_dev and last_dev != device_id:
-            warn(f"Warning: Server was last updated by a different device ({last_dev[:8]}...). Pull first!")
+            warn(
+                f"Warning: Server was last updated by a different device ({last_dev[:8]}...). Pull first!"
+            )

@@ -1,4 +1,5 @@
 """Category CRUD operations and lookup helpers."""
+
 from __future__ import annotations
 
 import uuid
@@ -42,8 +43,7 @@ def create_category(
 def get_category(conn: duckdb.DuckDBPyConnection, cat_id: str) -> Category:
     """Fetch a single category by ID."""
     row = conn.execute(
-        "SELECT id, name, parent_id, icon, color, is_system, archived "
-        "FROM categories WHERE id = ?",
+        "SELECT id, name, parent_id, icon, color, is_system, archived FROM categories WHERE id = ?",
         [cat_id],
     ).fetchone()
     if row is None:
@@ -184,14 +184,19 @@ def resolve_category(conn: duckdb.DuckDBPyConnection, query: str) -> Category:
         if len(exact_sub) == 1:
             return exact_sub[0]
         cands = ", ".join(f"{p} ({str(c.id)[:8]})" for c, p in active_matches[:5])
-        raise ValueError(f"Multiple categories matched '{raw}': {cands}. Please be more specific or use ID.")
+        raise ValueError(
+            f"Multiple categories matched '{raw}': {cands}. Please be more specific or use ID."
+        )
 
-    raise ValueError(f"Category '{raw}' not found. Run 'fin category list' or 'fin category search' to view categories.")
+    raise ValueError(
+        f"Category '{raw}' not found. Run 'fin category list' or 'fin category search' to view categories."
+    )
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
 
 def _row_to_category(row: tuple) -> Category:
     return Category(

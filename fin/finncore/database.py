@@ -1,4 +1,5 @@
 """Database connection and migration runner for fin."""
+
 from __future__ import annotations
 
 import os
@@ -96,6 +97,4 @@ def run_migrations(conn: duckdb.DuckDBPyConnection) -> None:
         for stmt in _split_sql_statements(sql):
             conn.execute(stmt)
 
-        conn.execute(
-            "INSERT INTO schema_version (version) VALUES (?)", [version]
-        )
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", [version])

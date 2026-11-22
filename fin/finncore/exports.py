@@ -1,4 +1,5 @@
 """Export transactions to CSV, JSON, and Parquet via DuckDB COPY."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,9 +10,7 @@ import duckdb
 def export_csv(conn: duckdb.DuckDBPyConnection, output: Path) -> int:
     """Export non-deleted transactions to CSV. Returns row count."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    result = conn.execute(
-        "SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE"
-    ).fetchone()
+    result = conn.execute("SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE").fetchone()
     count = result[0] if result else 0
     if count == 0:
         output.write_text(
@@ -43,9 +42,7 @@ def export_csv(conn: duckdb.DuckDBPyConnection, output: Path) -> int:
 def export_json(conn: duckdb.DuckDBPyConnection, output: Path) -> int:
     """Export non-deleted transactions to JSON array. Returns row count."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    result = conn.execute(
-        "SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE"
-    ).fetchone()
+    result = conn.execute("SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE").fetchone()
     count = result[0] if result else 0
 
     conn.execute(
@@ -68,9 +65,7 @@ def export_json(conn: duckdb.DuckDBPyConnection, output: Path) -> int:
 def export_parquet(conn: duckdb.DuckDBPyConnection, output: Path) -> int:
     """Export non-deleted transactions to Parquet. Returns row count."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    result = conn.execute(
-        "SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE"
-    ).fetchone()
+    result = conn.execute("SELECT COUNT(*) FROM transactions WHERE is_deleted = FALSE").fetchone()
     count = result[0] if result else 0
 
     conn.execute(

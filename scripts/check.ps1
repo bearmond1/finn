@@ -1,0 +1,15 @@
+$ErrorActionPreference = "Stop"
+
+Write-Host "==> Running ruff check..." -ForegroundColor Cyan
+ruff check .
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "==> Running ruff format check..." -ForegroundColor Cyan
+ruff format --check .
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "==> Running pytest test suite..." -ForegroundColor Cyan
+pytest
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "==> All checks passed!" -ForegroundColor Green

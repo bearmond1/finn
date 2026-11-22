@@ -1,4 +1,5 @@
 """Categories API router."""
+
 from __future__ import annotations
 
 import uuid

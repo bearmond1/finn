@@ -1,4 +1,5 @@
 """CLI commands for transaction management."""
+
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -7,11 +8,11 @@ from typing import Annotated, Optional
 
 import typer
 
+from finncli.utils import console, error, print_json, print_table, success
 from finncore.accounts import get_last_created_account, list_accounts, resolve_account
 from finncore.categories import list_categories, resolve_category
 from finncore.categories_seed import get_default_category, seed_categories
 from finncore.database import get_connection
-from finncore.exchange_rates import fetch_rate
 from finncore.models import TransactionType
 from finncore.transactions import (
     add_transaction,
@@ -19,7 +20,6 @@ from finncore.transactions import (
     edit_transaction,
     list_transactions,
 )
-from finncli.utils import console, error, print_json, print_table, success, warn
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 app = typer.Typer(
@@ -64,28 +64,58 @@ def complete_category(incomplete: str):
 def transaction_add(
     type: Annotated[
         Optional[TransactionType],
-        typer.Option("--type", "-T", help="Transaction type: income, expense, transfer", autocompletion=complete_type),
+        typer.Option(
+            "--type",
+            "-T",
+            help="Transaction type: income, expense, transfer",
+            autocompletion=complete_type,
+        ),
     ] = None,
-    amount: Annotated[Optional[float], typer.Option("--amount", "-a", help="Transaction amount")] = None,
-    currency: Annotated[Optional[str], typer.Option("--currency", "-c", help="ISO 4217 currency code")] = None,
+    amount: Annotated[
+        Optional[float], typer.Option("--amount", "-a", help="Transaction amount")
+    ] = None,
+    currency: Annotated[
+        Optional[str], typer.Option("--currency", "-c", help="ISO 4217 currency code")
+    ] = None,
     account: Annotated[
         Optional[str],
-        typer.Option("--account", "-A", help="Source account (ID, prefix, or name)", autocompletion=complete_account),
+        typer.Option(
+            "--account",
+            "-A",
+            help="Source account (ID, prefix, or name)",
+            autocompletion=complete_account,
+        ),
     ] = None,
     to_account: Annotated[
         Optional[str],
-        typer.Option("--to-account", help="Destination account for transfer (ID or name)", autocompletion=complete_account),
+        typer.Option(
+            "--to-account",
+            help="Destination account for transfer (ID or name)",
+            autocompletion=complete_account,
+        ),
     ] = None,
     category: Annotated[
         Optional[str],
-        typer.Option("--category", "-C", help="Category (ID, prefix, or name)", autocompletion=complete_category),
+        typer.Option(
+            "--category",
+            "-C",
+            help="Category (ID, prefix, or name)",
+            autocompletion=complete_category,
+        ),
     ] = None,
     payee: Annotated[Optional[str], typer.Option("--payee", "-p", help="Payee name")] = None,
     note: Annotated[Optional[str], typer.Option("--note", "-n", help="Note or description")] = None,
-    txn_date: Annotated[Optional[str], typer.Option("--date", "-d", help="Date (YYYY-MM-DD), defaults to system date")] = None,
-    txn_time: Annotated[Optional[str], typer.Option("--time", help="Time (HH:MM:SS), defaults to system time")] = None,
+    txn_date: Annotated[
+        Optional[str],
+        typer.Option("--date", "-d", help="Date (YYYY-MM-DD), defaults to system date"),
+    ] = None,
+    txn_time: Annotated[
+        Optional[str], typer.Option("--time", help="Time (HH:MM:SS), defaults to system time")
+    ] = None,
     tags: Annotated[Optional[str], typer.Option("--tags", help="Comma-separated tags")] = None,
-    target_amount: Annotated[Optional[float], typer.Option("--target-amount", help="Manual converted amount override")] = None,
+    target_amount: Annotated[
+        Optional[float], typer.Option("--target-amount", help="Manual converted amount override")
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:
     """Add a new transaction (income, expense, or transfer)."""
@@ -115,7 +145,9 @@ def transaction_add(
             error("No accounts found. Create an account first with: fin account add")
             raise typer.Exit(1)
         if not json_output:
-            console.print(f"[dim]Account: using last created '{resolved_acc.name}' ({str(resolved_acc.id)[:8]})[/dim]")
+            console.print(
+                f"[dim]Account: using last created '{resolved_acc.name}' ({str(resolved_acc.id)[:8]})[/dim]"
+            )
 
     account_id = str(resolved_acc.id)
     account_currency = resolved_acc.currency
@@ -158,7 +190,9 @@ def transaction_add(
             if default_cat:
                 category_id, cat_name = default_cat
                 if not json_output:
-                    console.print(f"[dim]Category: using default '{cat_name}' ({category_id[:8]})[/dim]")
+                    console.print(
+                        f"[dim]Category: using default '{cat_name}' ({category_id[:8]})[/dim]"
+                    )
 
     # 7. Date, Time, and Timezone handling
     now_local = datetime.now().astimezone()
@@ -213,11 +247,21 @@ def transaction_add(
 
 @app.command("list", context_settings=CONTEXT_SETTINGS)
 def transaction_list(
-    account: Annotated[Optional[str], typer.Option("--account", "-A", help="Filter by account (ID or name)")] = None,
-    type: Annotated[Optional[TransactionType], typer.Option("--type", "-T", help="Filter by type")] = None,
-    category: Annotated[Optional[str], typer.Option("--category", "-C", help="Filter by category (ID or name)")] = None,
-    start_date: Annotated[Optional[str], typer.Option("--from", "-f", help="Start date YYYY-MM-DD")] = None,
-    end_date: Annotated[Optional[str], typer.Option("--to", "-t", help="End date YYYY-MM-DD")] = None,
+    account: Annotated[
+        Optional[str], typer.Option("--account", "-A", help="Filter by account (ID or name)")
+    ] = None,
+    type: Annotated[
+        Optional[TransactionType], typer.Option("--type", "-T", help="Filter by type")
+    ] = None,
+    category: Annotated[
+        Optional[str], typer.Option("--category", "-C", help="Filter by category (ID or name)")
+    ] = None,
+    start_date: Annotated[
+        Optional[str], typer.Option("--from", "-f", help="Start date YYYY-MM-DD")
+    ] = None,
+    end_date: Annotated[
+        Optional[str], typer.Option("--to", "-t", help="End date YYYY-MM-DD")
+    ] = None,
     limit: Annotated[int, typer.Option("--limit", "-l", help="Max rows to show")] = 50,
     offset: Annotated[int, typer.Option("--offset", help="Row offset")] = 0,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
@@ -296,11 +340,17 @@ def transaction_list(
 def transaction_edit(
     txn_id: Annotated[str, typer.Argument(help="Transaction ID")],
     amount: Annotated[Optional[float], typer.Option("--amount", "-a", help="New amount")] = None,
-    currency: Annotated[Optional[str], typer.Option("--currency", "-c", help="New currency")] = None,
-    category: Annotated[Optional[str], typer.Option("--category", "-C", help="New category (ID or name)")] = None,
+    currency: Annotated[
+        Optional[str], typer.Option("--currency", "-c", help="New currency")
+    ] = None,
+    category: Annotated[
+        Optional[str], typer.Option("--category", "-C", help="New category (ID or name)")
+    ] = None,
     payee: Annotated[Optional[str], typer.Option("--payee", "-p", help="New payee")] = None,
     note: Annotated[Optional[str], typer.Option("--note", "-n", help="New note")] = None,
-    txn_date: Annotated[Optional[str], typer.Option("--date", "-d", help="New date YYYY-MM-DD")] = None,
+    txn_date: Annotated[
+        Optional[str], typer.Option("--date", "-d", help="New date YYYY-MM-DD")
+    ] = None,
     txn_time: Annotated[Optional[str], typer.Option("--time", help="New time HH:MM:SS")] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
 ) -> None:

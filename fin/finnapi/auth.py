@@ -1,4 +1,5 @@
 """Authentication, password hashing, and JWT tokens."""
+
 from __future__ import annotations
 
 import uuid

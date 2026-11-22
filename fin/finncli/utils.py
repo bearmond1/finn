@@ -1,4 +1,5 @@
 """Output helpers: Rich console, tables, and JSON printing."""
+
 from __future__ import annotations
 
 import json

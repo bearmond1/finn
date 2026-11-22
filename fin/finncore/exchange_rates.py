@@ -1,9 +1,9 @@
 """Exchange rate fetching with 24-hour cache and offline fallback."""
+
 from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 from typing import Optional
 
 import httpx

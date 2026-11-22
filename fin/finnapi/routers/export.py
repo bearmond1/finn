@@ -1,4 +1,5 @@
 """Export API router for CSV, JSON, and Parquet downloads."""
+
 from __future__ import annotations
 
 import csv
@@ -97,11 +98,28 @@ async def export_csv(
     rows = await _fetch_export_rows(user.id, from_date, to_date)
     output = io.StringIO()
     fieldnames = [
-        "id", "type", "amount", "currency", "exchange_rate", "converted_amount",
-        "account_id", "to_account_id", "category_id",
-        "date", "time", "timezone", "timestamp_unix", "payee", "note",
-        "tags", "attachments", "location_name", "latitude", "longitude",
-        "created_at", "updated_at",
+        "id",
+        "type",
+        "amount",
+        "currency",
+        "exchange_rate",
+        "converted_amount",
+        "account_id",
+        "to_account_id",
+        "category_id",
+        "date",
+        "time",
+        "timezone",
+        "timestamp_unix",
+        "payee",
+        "note",
+        "tags",
+        "attachments",
+        "location_name",
+        "latitude",
+        "longitude",
+        "created_at",
+        "updated_at",
     ]
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()

@@ -1,4 +1,5 @@
 """Database connection pool and custom migration runner for PostgreSQL."""
+
 from __future__ import annotations
 
 import logging

@@ -1,9 +1,9 @@
 """Tests for exports to CSV, JSON, and Parquet."""
+
 from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
-import pytest
 
 from finncore.accounts import create_account
 from finncore.exports import export_csv, export_json, export_parquet
@@ -12,7 +12,9 @@ from finncore.transactions import add_transaction
 
 
 def test_exports(db, tmp_path: Path):
-    acc = create_account(db, name="Test Acct", type=AccountType.checking, currency="USD")
+    acc = create_account(
+        db, name="Test Acct", type=AccountType.checking, currency="USD"
+    )
     add_transaction(
         db,
         type=TransactionType.expense,
