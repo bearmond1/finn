@@ -51,16 +51,21 @@ flowchart TD
 ## Monorepo Structure
 
 ```
+.github/
+└── workflows/
+    └── android-apk-release.yml  # Builds Android .apk and attaches to GitHub Releases
+apps/
+└── mobile/                      # React Native + Expo (offline SQLite, sync client)
 fin/
-├── finncore/         # Python package: models, DB, business logic
-├── finncli/          # Python CLI (Typer), depends on finncore
-├── finnapi/          # FastAPI server, depends on finncore
-├── finn-web/         # React + Vite web app
-├── finn-mobile/      # React Native + Expo
-├── packages/
-│   └── api-client/   # Auto-generated TypeScript client (never edit manually)
-└── scripts/
-    └── gen-api-client.sh
+├── finncore/                    # Python package: models, DB, business logic
+├── finncli/                     # Python CLI (Typer), depends on finncore
+└── finnapi/                     # FastAPI server, depends on finncore
+packages/
+└── api-client/                  # Auto-generated TypeScript client (never edit manually)
+scripts/
+├── check.ps1 / .sh              # Linter, pytest, API client build, mobile typecheck
+├── build-release-apk.ps1 / .sh  # Local Android .apk build + GitHub Release upload
+└── gen-api-client.ps1 / .sh     # OpenAPI -> TypeScript codegen
 ```
 
 ---
@@ -394,6 +399,7 @@ Transfers
 | NFR-08 | **API Design** | REST (JSON); versioned under `/api/v1/`; OpenAPI always current |
 | NFR-09 | **Export Stability** | Export schema is versioned and backward-compatible |
 | NFR-10 | **Extensibility** | `finncore` is importable as a standalone Python package |
+| NFR-11 | **Mobile Distribution** | Every rebuild of `apps/mobile` produces an installable Android `.apk` attached to a GitHub Release (never committed to Git) |
 
 ---
 
@@ -447,6 +453,15 @@ Transfers
 
 ---
 
+## Mobile App & Release Requirements
+
+- `FR-MOB-01` Offline-first React Native + Expo app (`apps/mobile`) using `expo-sqlite` with raw SQL (no ORM) and `@finn/api-client` for sync
+- `FR-MOB-02` Every rebuild of the mobile app MUST compile a release Android `.apk` (`finn-<tag>.apk`)
+- `FR-MOB-03` Every built `.apk` MUST be attached to a GitHub Release automatically via `.github/workflows/android-apk-release.yml` (or locally via `scripts/build-release-apk.ps1` / `scripts/build-release-apk.sh` using `gh`)
+- `FR-MOB-04` `.apk` binaries are distributed strictly via GitHub Releases and are excluded from Git version control
+
+---
+
 ## Out of Scope (v1)
 
 - Geo-based filtering / radius search (location data stored but not queried by proximity until Phase 5)
@@ -462,8 +477,8 @@ Transfers
 flowchart LR
     P1["Phase 1\nPython CLI\nF1 F2 F3 F4\nDuckDB local"]
     P2["Phase 2\nFastAPI + PostgreSQL\nCloud sync + Export API\nF5 F6"]
-    P3["Phase 3\nReact Web App\nOpenAPI codegen"]
-    P4["Phase 4\nReact Native\nMobile App"]
+    P3["Phase 3\nReact Native Mobile App\nSQLite + APK Releases"]
+    P4["Phase 4\nReact Web App\nOpenAPI codegen"]
     P5["Phase 5\nReporting & Analytics\nGeo queries · F7"]
 
     P1 --> P2 --> P3 --> P4 --> P5
@@ -471,10 +486,10 @@ flowchart LR
 
 | Phase | Deliverable | Key FRs |
 |---|---|---|
-| 1 | Python CLI — accounts, categories, transactions, multi-currency, location | F1–F4, FR-CLI-* |
+| 1 | Python CLI — accounts, categories, transactions, single-currency per account, location | F1–F4, FR-CLI-* |
 | 2 | FastAPI server + PostgreSQL + cloud sync + raw export API | F5, F6, FR-API-* |
-| 3 | React web app (data entry + transaction list + export) | uses `@fin/api-client` |
-| 4 | React Native mobile app | shares `@fin/api-client` with web |
+| 3 | React Native (Expo) mobile app + automated Android `.apk` GitHub Releases on every rebuild | FR-MOB-*, uses `@finn/api-client` |
+| 4 | React web app (data entry + transaction list + export) | shares `@finn/api-client` with mobile |
 | 5 | Reporting, analytics, geo queries | F7, FR-REP-* |
 
 ---

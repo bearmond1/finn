@@ -1,56 +1,54 @@
-# Welcome to your Expo app 👋
+# Finn Mobile (`apps/mobile`)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Offline-first React Native + Expo mobile app for Finn using `expo-sqlite` (raw SQL, no ORM) and `@finn/api-client` for single-active-device cloud sync.
 
-## Get started
+## Local Development
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+From the repository root:
 
 ```bash
-npm run reset-project
+npm install
+npm --prefix packages/api-client run build
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Then run from `apps/mobile`:
 
-### Other setup steps
+```bash
+npm run web       # Browser preview
+npm run android   # Android emulator or device
+npm run ios       # iOS simulator (macOS)
+npm run typecheck # TypeScript check
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## Building & Releasing Android `.apk`
 
-## Learn more
+Every rebuild of `apps/mobile` must produce a release Android `.apk` and attach it to GitHub Releases.
 
-To learn more about developing your project with Expo, look at the following resources:
+### Automated (GitHub Actions)
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+`.github/workflows/android-apk-release.yml` runs automatically on every push to `master`/`main` touching `apps/mobile/**` or `packages/api-client/**` (and via manual `workflow_dispatch`):
 
-## Join the community
+1. Builds `@finn/api-client` and typechecks `apps/mobile`.
+2. Runs `CI=1 npx expo prebuild --platform android --clean`.
+3. Builds `apps/mobile/android/app/build/outputs/apk/release/app-release.apk` with Gradle.
+4. Creates a GitHub Release tagged `mobile-v<version>-<short-sha>` and attaches `finn-<tag>.apk`.
 
-Join our community of developers creating universal apps.
+### Local Script
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Build and publish locally (requires Android SDK, JDK 17+, `gh` CLI authenticated, and `origin` GitHub remote):
+
+```powershell
+# Windows (build + upload to GitHub Release)
+powershell -ExecutionPolicy Bypass -File scripts/build-release-apk.ps1
+
+# Windows (build .apk locally only)
+powershell -ExecutionPolicy Bypass -File scripts/build-release-apk.ps1 -SkipUpload
+```
+
+```bash
+# macOS / Linux
+./scripts/build-release-apk.sh
+./scripts/build-release-apk.sh --skip-upload
+```
+
+Output `.apk` files are saved to `release-artifacts/finn-<tag>.apk` (gitignored).

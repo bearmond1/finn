@@ -24,9 +24,13 @@ fin/
 packages/
 └── api-client/       # Auto-generated TypeScript client (never edit schema.d.ts manually)
 scripts/
-├── check.ps1 / .sh   # Single-command linter + test suite runner
-└── gen-api-client.*  # Codegen script (OpenAPI -> TypeScript)
-tests/                # Fast, zero-dependency pytest test suite
+├── check.ps1 / .sh           # Single-command linter + test suite runner
+├── build-release-apk.ps1/.sh # Build Android .apk and attach to GitHub Releases
+└── gen-api-client.*          # Codegen script (OpenAPI -> TypeScript)
+.github/
+└── workflows/
+    └── android-apk-release.yml # CI workflow: builds .apk and attaches to GitHub Releases
+tests/                        # Fast, zero-dependency pytest test suite
 ```
 
 ---
@@ -51,6 +55,10 @@ tests/                # Fast, zero-dependency pytest test suite
    - `finn transaction add`: default account is the most recently created active account.
    - Default category is `Other` (or `Other Income` for income).
    - Default type is `expense`.
+6. **Android APK Release on Every Mobile Rebuild**:
+   - Every time `apps/mobile` is rebuilt or updated, an Android `.apk` (`finn-<tag>.apk`) MUST be built and attached to a GitHub Release.
+   - Automated via `.github/workflows/android-apk-release.yml` on pushes touching `apps/mobile/**` or `packages/api-client/**`, and runnable locally via `scripts/build-release-apk.ps1` / `scripts/build-release-apk.sh`.
+   - Never commit `.apk` binaries directly into Git; distribute them strictly as GitHub Release assets.
 
 ---
 
@@ -73,6 +81,9 @@ powershell -ExecutionPolicy Bypass -File scripts/check.ps1
 
 # Regenerate TypeScript client after API changes
 powershell -ExecutionPolicy Bypass -File scripts/gen-api-client.ps1
+
+# Build Android APK and publish to GitHub Releases (add -SkipUpload for local build only)
+powershell -ExecutionPolicy Bypass -File scripts/build-release-apk.ps1
 ```
 
 ---

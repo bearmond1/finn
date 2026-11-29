@@ -2,7 +2,8 @@
 Refer to AGENTS.md for full architectural invariants, coding conventions, and verification commands.
 
 Key Rules:
-1. No SQLAlchemy or Alembic. Local DB uses DuckDB raw SQL; Server uses asyncpg raw SQL.
+1. No SQLAlchemy or Alembic. Local DB uses DuckDB raw SQL (CLI) / expo-sqlite raw SQL (mobile); Server uses asyncpg raw SQL.
 2. Transactions must match account currency. Cross-currency on a single account is disabled.
-3. Local DuckDB is the single source of truth for sync.
-4. Run `pytest` and `ruff check .` before concluding any edit.
+3. Local DB is the single source of truth for sync.
+4. Run `pytest`, `ruff check .`, and `scripts/check.ps1` before concluding any edit.
+5. Every mobile app rebuild must build an Android `.apk` and attach it to GitHub Releases (`.github/workflows/android-apk-release.yml` or `scripts/build-release-apk.ps1`). Never commit `.apk` files to Git.

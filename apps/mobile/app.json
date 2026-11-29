@@ -1,16 +1,18 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "Finn",
+    "slug": "finn",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobile",
+    "scheme": "finn",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.finn.app",
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.finn.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
