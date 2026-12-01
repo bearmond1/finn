@@ -1,20 +1,20 @@
-import React, { useState, useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  StyleSheet,
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  Modal,
-  TextInput,
-  ScrollView,
   Alert,
+  FlatList,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
-import { listAccounts, createAccount } from '../db/repo';
-import { Account, AccountType } from '../db/types';
+import { createAccount, listAccounts } from '@/db/repo';
+import { Account, AccountType } from '@/db/types';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
   { type: 'checking', label: 'Checking', icon: '💳' },
@@ -28,7 +28,6 @@ export default function AccountsScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
 
-  // New account form state
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('checking');
   const [currency, setCurrency] = useState('USD');
@@ -39,7 +38,7 @@ export default function AccountsScreen() {
     try {
       const accs = listAccounts(true);
       setAccounts(accs);
-    } catch (e: any) {
+    } catch (e) {
       console.error('Error loading accounts:', e);
     }
   }, []);
@@ -60,7 +59,7 @@ export default function AccountsScreen() {
       Alert.alert('Validation Error', 'Currency must be a 3-letter code (e.g. USD, EUR).');
       return;
     }
-    const initialBal = parseFloat(initialBalanceStr);
+    const initialBal = parseFloat(initialBalanceStr.replace(',', '.'));
     if (isNaN(initialBal)) {
       Alert.alert('Validation Error', 'Invalid initial balance.');
       return;
@@ -78,7 +77,6 @@ export default function AccountsScreen() {
         note: note.trim() || undefined,
       });
 
-      // Reset
       setName('');
       setCurrency('USD');
       setInitialBalanceStr('0');
@@ -107,34 +105,57 @@ export default function AccountsScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
-            <View style={styles.accountCard}>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={[styles.accountCard, item.archived && styles.accountCardArchived]}
+              onPress={() => router.push(`/account/${item.id}` as any)}>
               <View style={styles.cardLeft}>
                 <View style={styles.accountIconBox}>
                   <Text style={styles.accountIcon}>{item.icon || '💳'}</Text>
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={styles.accountName}>{item.name}</Text>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.accountName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    {item.archived && (
+                      <View style={styles.archivedBadge}>
+                        <Text style={styles.archivedBadgeText}>Archived</Text>
+                      </View>
+                    )}
+                  </View>
                   <Text style={styles.accountType}>
                     {item.type.toUpperCase()} • {item.currency}
                   </Text>
-                  {item.note && <Text style={styles.accountNote}>{item.note}</Text>}
+                  {item.note && (
+                    <Text style={styles.accountNote} numberOfLines={1}>
+                      {item.note}
+                    </Text>
+                  )}
                 </View>
               </View>
 
-              <View style={styles.cardRight}>
-                <Text style={styles.balanceText}>
-                  {item.currency} {(item.balance || 0).toFixed(2)}
-                </Text>
-                <Text style={styles.initialText}>
-                  Init: {Number(item.initial_balance).toFixed(2)}
-                </Text>
+              <View style={styles.cardRightWrap}>
+                <View style={styles.cardRight}>
+                  <Text style={styles.balanceText}>
+                    {item.currency} {(item.balance || 0).toFixed(2)}
+                  </Text>
+                  <Text style={styles.initialText}>
+                    Init: {Number(item.initial_balance).toFixed(2)}
+                  </Text>
+                </View>
+                <Text style={styles.chevron}>›</Text>
               </View>
-            </View>
+            </TouchableOpacity>
           )}
         />
 
         {/* Create Account Modal */}
-        <Modal visible={modalVisible} animationType="slide" transparent>
+        <Modal
+          visible={modalVisible}
+          animationType="slide"
+          transparent
+          onRequestClose={() => setModalVisible(false)}>
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>New Account</Text>
@@ -274,6 +295,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 2 },
   },
+  accountCardArchived: {
+    opacity: 0.65,
+  },
   cardLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -295,10 +319,27 @@ const styles = StyleSheet.create({
   cardInfo: {
     flex: 1,
   },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   accountName: {
     fontSize: 16,
     fontWeight: '600',
     color: '#212529',
+    flexShrink: 1,
+  },
+  archivedBadge: {
+    backgroundColor: '#E9ECEF',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  archivedBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#6C757D',
   },
   accountType: {
     fontSize: 12,
@@ -310,6 +351,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#ADB5BD',
     marginTop: 2,
+  },
+  cardRightWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   cardRight: {
     alignItems: 'flex-end',
@@ -323,6 +369,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#868E96',
     marginTop: 2,
+  },
+  chevron: {
+    fontSize: 22,
+    color: '#CED4DA',
+    fontWeight: '600',
   },
   modalOverlay: {
     flex: 1,

@@ -26,6 +26,7 @@ export interface Category {
   archived: boolean;
   created_at?: string;
   updated_at?: string;
+  usage_count?: number;
 }
 
 export interface Transaction {
@@ -54,8 +55,10 @@ export interface Transaction {
   is_deleted: boolean;
   // Joins
   account_name?: string;
+  to_account_name?: string | null;
   category_name?: string;
   category_icon?: string;
+  category_path?: string | null;
 }
 
 export interface SyncMeta {

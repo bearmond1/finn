@@ -1,5 +1,26 @@
 import { getDatabase, generateUUID } from './sqlite';
-import { Account, Category, Transaction, TransactionType, AccountType } from './types';
+import { Account, Transaction, TransactionType, AccountType } from './types';
+import {
+  listCategories,
+  getDefaultCategory,
+  buildCategoryPathMap,
+} from './categories';
+
+export {
+  listCategories,
+  getCategory,
+  getDefaultCategory,
+  listTopUsedCategories,
+  filterCategoriesByType,
+  buildCategoryPathMap,
+  buildCategoryTree,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  isProtectedCategory,
+  isIncomeCategory,
+} from './categories';
+export type { CategoryTreeNode } from './categories';
 
 export function getSystemTimezoneString(): string {
   const offsetMinutes = -new Date().getTimezoneOffset();
@@ -107,6 +128,63 @@ export function createAccount(data: {
   return getAccount(id)!;
 }
 
+export function updateAccount(
+  id: string,
+  data: {
+    name?: string;
+    type?: AccountType;
+    icon?: string | null;
+    color?: string | null;
+    note?: string | null;
+    archived?: boolean;
+  }
+): Account {
+  const db = getDatabase();
+  const existing = getAccount(id);
+  if (!existing) {
+    throw new Error('Account not found.');
+  }
+
+  const updates: string[] = [];
+  const params: any[] = [];
+
+  if (data.name !== undefined) {
+    const trimmed = data.name.trim();
+    if (!trimmed) throw new Error('Account name cannot be empty.');
+    updates.push('name = ?');
+    params.push(trimmed);
+  }
+  if (data.type !== undefined) {
+    updates.push('type = ?');
+    params.push(data.type);
+  }
+  if (data.icon !== undefined) {
+    updates.push('icon = ?');
+    params.push(data.icon || null);
+  }
+  if (data.color !== undefined) {
+    updates.push('color = ?');
+    params.push(data.color || null);
+  }
+  if (data.note !== undefined) {
+    updates.push('note = ?');
+    params.push(data.note ? data.note.trim() : null);
+  }
+  if (data.archived !== undefined) {
+    updates.push('archived = ?');
+    params.push(data.archived ? 1 : 0);
+  }
+
+  if (updates.length > 0) {
+    const now = new Date().toISOString();
+    updates.push('updated_at = ?');
+    params.push(now, id);
+    db.runSync(`UPDATE accounts SET ${updates.join(', ')} WHERE id = ?;`, params);
+  }
+
+  return getAccount(id)!;
+}
+
 export function calculateAccountBalance(accountId: string, initialBalance: number): number {
   const db = getDatabase();
   const expenseRow = db.getFirstSync<{ total: number | null }>(
@@ -139,48 +217,6 @@ export function calculateAccountBalance(accountId: string, initialBalance: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Categories
-// ---------------------------------------------------------------------------
-
-export function listCategories(includeArchived = false): Category[] {
-  const db = getDatabase();
-  const sql = `
-    SELECT * FROM categories
-    ${includeArchived ? '' : 'WHERE archived = 0'}
-    ORDER BY name ASC;
-  `;
-  const rows = db.getAllSync<any>(sql);
-  return rows.map((r) => ({
-    ...r,
-    is_system: Boolean(r.is_system),
-    archived: Boolean(r.archived),
-  }));
-}
-
-export function getDefaultCategory(type: TransactionType): Category | null {
-  const db = getDatabase();
-  const targetName = type === 'income' ? 'Other Income' : 'Other';
-  const row = db.getFirstSync<any>(
-    'SELECT * FROM categories WHERE name = ? AND archived = 0 LIMIT 1;',
-    [targetName]
-  );
-  if (!row) {
-    const fallback = db.getFirstSync<any>('SELECT * FROM categories WHERE archived = 0 LIMIT 1;');
-    if (!fallback) return null;
-    return {
-      ...fallback,
-      is_system: Boolean(fallback.is_system),
-      archived: Boolean(fallback.archived),
-    };
-  }
-  return {
-    ...row,
-    is_system: Boolean(row.is_system),
-    archived: Boolean(row.archived),
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Transactions
 // ---------------------------------------------------------------------------
 
@@ -200,10 +236,12 @@ export function listTransactions(limit = 100, offset = 0, accountId?: string): T
     SELECT
       t.*,
       a.name as account_name,
+      ta.name as to_account_name,
       c.name as category_name,
       c.icon as category_icon
     FROM transactions t
     LEFT JOIN accounts a ON t.account_id = a.id
+    LEFT JOIN accounts ta ON t.to_account_id = ta.id
     LEFT JOIN categories c ON t.category_id = c.id
     ${where}
     ORDER BY t.timestamp_unix DESC
@@ -215,6 +253,37 @@ export function listTransactions(limit = 100, offset = 0, accountId?: string): T
     ...r,
     is_deleted: Boolean(r.is_deleted),
   }));
+}
+
+export function getTransaction(id: string): Transaction | null {
+  const db = getDatabase();
+  const row = db.getFirstSync<any>(
+    `SELECT
+       t.*,
+       a.name as account_name,
+       ta.name as to_account_name,
+       c.name as category_name,
+       c.icon as category_icon
+     FROM transactions t
+     LEFT JOIN accounts a ON t.account_id = a.id
+     LEFT JOIN accounts ta ON t.to_account_id = ta.id
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.id = ? AND t.is_deleted = 0;`,
+    [id]
+  );
+  if (!row) return null;
+
+  let categoryPath: string | null = row.category_name || null;
+  if (row.category_id) {
+    const pathMap = buildCategoryPathMap(listCategories(true));
+    categoryPath = pathMap.get(row.category_id) || row.category_name || null;
+  }
+
+  return {
+    ...row,
+    is_deleted: Boolean(row.is_deleted),
+    category_path: categoryPath,
+  };
 }
 
 export function createTransaction(data: {
@@ -230,7 +299,6 @@ export function createTransaction(data: {
   const db = getDatabase();
   const type = data.type || 'expense';
 
-  // 1. Resolve Account (Default to last active account if none provided)
   let account: Account | null = null;
   if (data.accountId) {
     account = getAccount(data.accountId);
@@ -242,17 +310,14 @@ export function createTransaction(data: {
     throw new Error('No active account found. Please create an account first.');
   }
 
-  // 2. Strict Single Currency per Account invariant:
   const currency = account.currency;
 
-  // 3. Resolve Category (Default to 'Other' or 'Other Income')
   let categoryId = data.categoryId;
   if (!categoryId && type !== 'transfer') {
     const defaultCat = getDefaultCategory(type);
     categoryId = defaultCat ? defaultCat.id : null;
   }
 
-  // 4. Capture current system date, time, timezone, timestamp_unix automatically
   const now = new Date();
   const dateStr = getCurrentDateString();
   const timeStr = getCurrentTimeString();
@@ -282,7 +347,7 @@ export function createTransaction(data: {
       type,
       data.amount,
       currency,
-      data.amount, // converted_amount equals amount (exchange_rate = 1.0)
+      data.amount,
       account.id,
       data.toAccountId || null,
       categoryId || null,
@@ -298,19 +363,42 @@ export function createTransaction(data: {
     ]
   );
 
-  const row = db.getFirstSync<any>(
-    `SELECT t.*, a.name as account_name, c.name as category_name, c.icon as category_icon
-     FROM transactions t
-     LEFT JOIN accounts a ON t.account_id = a.id
-     LEFT JOIN categories c ON t.category_id = c.id
-     WHERE t.id = ?;`,
-    [id]
-  );
+  return getTransaction(id)!;
+}
 
-  return {
-    ...row,
-    is_deleted: Boolean(row.is_deleted),
-  };
+export function updateTransaction(
+  id: string,
+  data: {
+    payee?: string | null;
+    note?: string | null;
+    categoryId?: string | null;
+  }
+): Transaction {
+  const db = getDatabase();
+  const updates: string[] = [];
+  const params: any[] = [];
+
+  if (data.payee !== undefined) {
+    updates.push('payee = ?');
+    params.push(data.payee ? data.payee.trim() : null);
+  }
+  if (data.note !== undefined) {
+    updates.push('note = ?');
+    params.push(data.note ? data.note.trim() : null);
+  }
+  if (data.categoryId !== undefined) {
+    updates.push('category_id = ?');
+    params.push(data.categoryId || null);
+  }
+
+  if (updates.length > 0) {
+    const now = new Date().toISOString();
+    updates.push('updated_at = ?');
+    params.push(now, id);
+    db.runSync(`UPDATE transactions SET ${updates.join(', ')} WHERE id = ?;`, params);
+  }
+
+  return getTransaction(id)!;
 }
 
 export function deleteTransaction(id: string): void {

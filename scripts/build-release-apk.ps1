@@ -141,7 +141,10 @@ try {
         exit 0
     }
 
-    $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
+    $GhCmd = (Get-Command gh -ErrorAction SilentlyContinue).Source
+    if (-not $GhCmd -and (Test-Path "C:\Program Files\GitHub CLI\gh.exe")) {
+        $GhCmd = "C:\Program Files\GitHub CLI\gh.exe"
+    }
     if (-not $GhCmd) {
         throw "GitHub CLI (gh) not found. Install gh and run 'gh auth login', or pass -SkipUpload to build locally only."
     }
@@ -152,11 +155,11 @@ try {
     }
 
     Write-Host "==> Publishing $OutputApk to GitHub Release $Tag..." -ForegroundColor Cyan
-    $null = gh release view $Tag 2>$null
+    $null = & $GhCmd release view $Tag 2>$null
     if ($LASTEXITCODE -eq 0) {
-        gh release upload $Tag $OutputApk --clobber
+        & $GhCmd release upload $Tag $OutputApk --clobber
     } else {
-        gh release create $Tag $OutputApk --title "Finn Mobile $Tag" --notes "Android APK build for Finn Mobile ($Version, commit $ShortSha)." --latest
+        & $GhCmd release create $Tag $OutputApk --title "Finn Mobile $Tag" --notes "Android APK build for Finn Mobile ($Version, commit $ShortSha)." --latest
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

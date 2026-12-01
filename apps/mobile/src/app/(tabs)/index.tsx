@@ -1,19 +1,19 @@
-import React, { useState, useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  StyleSheet,
-  View,
-  Text,
   FlatList,
-  TouchableOpacity,
-  ScrollView,
+  Platform,
   RefreshControl,
-  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
-import { listAccounts, listTransactions, deleteTransaction } from '../db/repo';
-import { Account, Transaction } from '../db/types';
+import { listAccounts, listTransactions } from '@/db/repo';
+import { Account, Transaction } from '@/db/types';
 
 export default function FeedScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -27,7 +27,7 @@ export default function FeedScreen() {
       setAccounts(accs);
       const txns = listTransactions(100, 0, selectedAccountId);
       setTransactions(txns);
-    } catch (e: any) {
+    } catch (e) {
       console.error('Error loading feed data:', e);
     }
   }, [selectedAccountId]);
@@ -44,22 +44,16 @@ export default function FeedScreen() {
     setRefreshing(false);
   };
 
-  const handleDelete = (id: string) => {
-    Alert.alert('Delete Transaction', 'Are you sure you want to delete this transaction?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteTransaction(id);
-          loadData();
-        },
-      },
-    ]);
-  };
-
   const totalNetWorth = accounts.reduce((acc, curr) => acc + (curr.balance || 0), 0);
   const primaryCurrency = accounts.length > 0 ? accounts[0].currency : 'USD';
+
+  const openNewTransaction = () => {
+    if (selectedAccountId) {
+      router.push({ pathname: '/add', params: { accountId: selectedAccountId } } as any);
+    } else {
+      router.push('/add' as any);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -68,13 +62,20 @@ export default function FeedScreen() {
         <View style={styles.header}>
           <Text style={styles.headerSubtitle}>Net Worth</Text>
           <Text style={styles.headerAmount}>
-            {primaryCurrency} {totalNetWorth.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {primaryCurrency}{' '}
+            {totalNetWorth.toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </Text>
         </View>
 
         {/* Accounts Horizontal Scroll */}
         <View style={styles.accountsSection}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountsList}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.accountsList}>
             <TouchableOpacity
               style={[
                 styles.accountChip,
@@ -97,7 +98,8 @@ export default function FeedScreen() {
                   styles.accountChip,
                   selectedAccountId === a.id && styles.accountChipActive,
                 ]}
-                onPress={() => setSelectedAccountId(a.id)}>
+                onPress={() => setSelectedAccountId(a.id)}
+                onLongPress={() => router.push(`/account/${a.id}` as any)}>
                 <Text style={styles.accountIcon}>{a.icon || '💳'}</Text>
                 <View>
                   <Text
@@ -120,9 +122,12 @@ export default function FeedScreen() {
         <View style={styles.transactionsSection}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Recent Activity</Text>
-            <TouchableOpacity onPress={() => router.push('/add')}>
-              <Text style={styles.addLink}>+ New</Text>
-            </TouchableOpacity>
+            {selectedAccountId && (
+              <TouchableOpacity
+                onPress={() => router.push(`/account/${selectedAccountId}` as any)}>
+                <Text style={styles.accountDetailLink}>Account details ›</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <FlatList
@@ -137,19 +142,31 @@ export default function FeedScreen() {
               const amountColor = isIncome ? '#2E7D32' : isTransfer ? '#1565C0' : '#D32F2F';
 
               return (
-                <View style={styles.transactionCard}>
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  style={styles.transactionCard}
+                  onPress={() => router.push(`/transaction/${item.id}` as any)}>
                   <View style={styles.txnLeft}>
                     <View style={styles.iconContainer}>
-                      <Text style={styles.txnIcon}>{item.category_icon || '📦'}</Text>
+                      <Text style={styles.txnIcon}>
+                        {isTransfer ? '⇄' : item.category_icon || '📦'}
+                      </Text>
                     </View>
                     <View style={styles.txnDetails}>
                       <Text style={styles.txnTitle} numberOfLines={1}>
-                        {item.payee || item.category_name || 'Transaction'}
+                        {item.payee ||
+                          (isTransfer && item.to_account_name
+                            ? `Transfer to ${item.to_account_name}`
+                            : item.category_name || 'Transaction')}
                       </Text>
                       <View style={styles.txnSubRow}>
-                        <Text style={styles.txnCategory}>{item.category_name || item.type}</Text>
+                        <Text style={styles.txnCategory} numberOfLines={1}>
+                          {item.category_name || item.type}
+                        </Text>
                         <Text style={styles.txnDot}>•</Text>
-                        <Text style={styles.txnAccount}>{item.account_name}</Text>
+                        <Text style={styles.txnAccount} numberOfLines={1}>
+                          {item.account_name}
+                        </Text>
                         {item.time && (
                           <>
                             <Text style={styles.txnDot}>•</Text>
@@ -164,25 +181,32 @@ export default function FeedScreen() {
                     <Text style={[styles.txnAmount, { color: amountColor }]}>
                       {sign} {item.currency} {Number(item.amount).toFixed(2)}
                     </Text>
-                    <TouchableOpacity onPress={() => handleDelete(item.id)} style={styles.deleteBtn}>
-                      <Text style={styles.deleteBtnText}>✕</Text>
-                    </TouchableOpacity>
+                    <Text style={styles.txnChevron}>›</Text>
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             }}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyIcon}>📝</Text>
                 <Text style={styles.emptyTitle}>No transactions recorded</Text>
-                <Text style={styles.emptySubtitle}>Log your first expense or income below.</Text>
-                <TouchableOpacity style={styles.emptyAddBtn} onPress={() => router.push('/add')}>
-                  <Text style={styles.emptyAddBtnText}>Add Transaction</Text>
-                </TouchableOpacity>
+                <Text style={styles.emptySubtitle}>
+                  Tap + in the bottom-right corner to add a transaction.
+                </Text>
               </View>
             }
           />
         </View>
+
+        {/* Right-Thumb Floating Action Button */}
+        <TouchableOpacity
+          activeOpacity={0.85}
+          style={styles.fab}
+          accessibilityLabel="New Transaction"
+          accessibilityRole="button"
+          onPress={openNewTransaction}>
+          <Text style={styles.fabIcon}>+</Text>
+        </TouchableOpacity>
       </View>
     </SafeAreaView>
   );
@@ -271,13 +295,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
   },
-  addLink: {
-    fontSize: 15,
+  accountDetailLink: {
+    fontSize: 13,
     fontWeight: '600',
     color: '#007AFF',
   },
   listContent: {
-    paddingBottom: 100,
+    paddingBottom: 110,
     gap: 10,
   },
   transactionCard: {
@@ -324,6 +348,7 @@ const styles = StyleSheet.create({
   txnCategory: {
     fontSize: 12,
     color: '#6C757D',
+    flexShrink: 1,
   },
   txnDot: {
     marginHorizontal: 4,
@@ -333,26 +358,25 @@ const styles = StyleSheet.create({
   txnAccount: {
     fontSize: 12,
     color: '#6C757D',
+    flexShrink: 1,
   },
   txnTime: {
     fontSize: 12,
     color: '#ADB5BD',
   },
   txnRight: {
-    alignItems: 'flex-end',
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   txnAmount: {
     fontSize: 15,
     fontWeight: '700',
   },
-  deleteBtn: {
-    paddingTop: 4,
-    paddingLeft: 8,
-  },
-  deleteBtnText: {
-    fontSize: 11,
+  txnChevron: {
+    fontSize: 20,
     color: '#CED4DA',
+    fontWeight: '600',
   },
   emptyContainer: {
     alignItems: 'center',
@@ -375,16 +399,26 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textAlign: 'center',
   },
-  emptyAddBtn: {
-    marginTop: 20,
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: Platform.OS === 'web' ? 88 : 22,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: '#007AFF',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#007AFF',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
   },
-  emptyAddBtnText: {
+  fabIcon: {
     color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: 15,
+    fontSize: 32,
+    fontWeight: '400',
+    lineHeight: 34,
   },
 });

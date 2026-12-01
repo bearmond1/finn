@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 
 import {
   getSyncMeta,
@@ -19,8 +20,8 @@ import {
   logoutUser,
   runSync,
   SyncResult,
-} from '../services/sync';
-import { SyncMeta } from '../db/types';
+} from '@/services/sync';
+import { SyncMeta } from '@/db/types';
 
 export default function SettingsScreen() {
   const [meta, setMeta] = useState<SyncMeta | null>(null);
@@ -111,7 +112,24 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.screenTitle}>Cloud Sync & Settings</Text>
+        <Text style={styles.screenTitle}>Settings & Cloud Sync</Text>
+
+        {/* Categories Management Link */}
+        <TouchableOpacity
+          activeOpacity={0.7}
+          style={styles.navCard}
+          onPress={() => router.push('/categories' as any)}>
+          <View style={styles.navCardLeft}>
+            <Text style={styles.navCardIcon}>🏷️</Text>
+            <View>
+              <Text style={styles.navCardTitle}>Manage Categories</Text>
+              <Text style={styles.navCardSubtitle}>
+                Customize icons, colors, add or delete categories
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.navChevron}>›</Text>
+        </TouchableOpacity>
 
         {/* Sync Status Card */}
         <View style={styles.card}>
@@ -294,6 +312,41 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
     marginBottom: 4,
+  },
+  navCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+  },
+  navCardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  navCardIcon: {
+    fontSize: 24,
+  },
+  navCardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  navCardSubtitle: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
+  },
+  navChevron: {
+    fontSize: 24,
+    color: '#ADB5BD',
+    fontWeight: '600',
+    marginLeft: 8,
   },
   card: {
     backgroundColor: '#FFFFFF',
