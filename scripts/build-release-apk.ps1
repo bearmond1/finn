@@ -155,8 +155,13 @@ try {
     }
 
     Write-Host "==> Publishing $OutputApk to GitHub Release $Tag..." -ForegroundColor Cyan
+    $PrevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $null = & $GhCmd release view $Tag 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    $ReleaseExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $PrevEAP
+
+    if ($ReleaseExists) {
         & $GhCmd release upload $Tag $OutputApk --clobber
     } else {
         & $GhCmd release create $Tag $OutputApk --title "Finn Mobile $Tag" --notes "Android APK build for Finn Mobile ($Version, commit $ShortSha)." --latest
