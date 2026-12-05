@@ -32,6 +32,7 @@ export default function AccountDetailScreen() {
   const [editVisible, setEditVisible] = useState(false);
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('checking');
+  const [initialBalanceStr, setInitialBalanceStr] = useState('0');
   const [icon, setIcon] = useState('💳');
   const [note, setNote] = useState('');
 
@@ -43,6 +44,7 @@ export default function AccountDetailScreen() {
       if (acc) {
         setName(acc.name);
         setType(acc.type);
+        setInitialBalanceStr(String(acc.initial_balance));
         setIcon(acc.icon || '💳');
         setNote(acc.note || '');
         setTransactions(listTransactions(200, 0, acc.id));
@@ -64,10 +66,16 @@ export default function AccountDetailScreen() {
       Alert.alert('Validation Error', 'Account name is required.');
       return;
     }
+    const parsedInitial = parseFloat(initialBalanceStr.replace(',', '.'));
+    if (!Number.isFinite(parsedInitial)) {
+      Alert.alert('Validation Error', 'Initial balance must be a valid number.');
+      return;
+    }
     try {
       updateAccount(account.id, {
         name: name.trim(),
         type,
+        initial_balance: parsedInitial,
         icon: icon.trim() || '💳',
         note: note.trim() || null,
       });
@@ -282,6 +290,16 @@ export default function AccountDetailScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
+
+              <Text style={styles.fieldLabel}>Initial Balance ({account.currency})</Text>
+              <TextInput
+                style={styles.input}
+                value={initialBalanceStr}
+                onChangeText={setInitialBalanceStr}
+                keyboardType="numbers-and-punctuation"
+                placeholder="0.00"
+                placeholderTextColor="#ADB5BD"
+              />
 
               <Text style={styles.fieldLabel}>Icon</Text>
               <TextInput

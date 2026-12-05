@@ -27,6 +27,9 @@ export default function AppTabs() {
           <TabTrigger name="accounts" href="/accounts" asChild>
             <TabButton>Accounts</TabButton>
           </TabTrigger>
+          <TabTrigger name="categories" href="/categories" asChild>
+            <TabButton>Categories</TabButton>
+          </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
             <TabButton>Sync</TabButton>
           </TabTrigger>

@@ -258,10 +258,15 @@ export default function TransactionDetailScreen() {
               </View>
             )}
 
-            {txn.location_name ? (
+            {(txn.location_name || (txn.latitude != null && txn.longitude != null)) ? (
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Location</Text>
-                <Text style={styles.detailValue}>{txn.location_name}</Text>
+                <Text style={styles.detailValue}>
+                  {txn.location_name ? `${txn.location_name}\n` : ''}
+                  {txn.latitude != null && txn.longitude != null
+                    ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)}`
+                    : ''}
+                </Text>
               </View>
             ) : null}
 

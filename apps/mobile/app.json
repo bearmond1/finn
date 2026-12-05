@@ -35,7 +35,13 @@
           "imageWidth": 76
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Finn uses your location to tag transactions and automatically suggest your usual account and category nearby."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -133,6 +133,7 @@ export function updateAccount(
   data: {
     name?: string;
     type?: AccountType;
+    initial_balance?: number;
     icon?: string | null;
     color?: string | null;
     note?: string | null;
@@ -157,6 +158,13 @@ export function updateAccount(
   if (data.type !== undefined) {
     updates.push('type = ?');
     params.push(data.type);
+  }
+  if (data.initial_balance !== undefined) {
+    if (!Number.isFinite(data.initial_balance)) {
+      throw new Error('Initial balance must be a valid number.');
+    }
+    updates.push('initial_balance = ?');
+    params.push(data.initial_balance);
   }
   if (data.icon !== undefined) {
     updates.push('icon = ?');
@@ -295,6 +303,9 @@ export function createTransaction(data: {
   payee?: string | null;
   note?: string | null;
   tags?: string[];
+  locationName?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }): Transaction {
   const db = getDatabase();
   const type = data.type || 'expense';
@@ -339,7 +350,7 @@ export function createTransaction(data: {
       ?, ?, ?, ?, 1.0, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, NULL, NULL, NULL, NULL,
+      ?, ?, ?, NULL, ?, ?, ?,
       ?, ?, 0
     );`,
     [
@@ -358,12 +369,139 @@ export function createTransaction(data: {
       data.payee || null,
       data.note || null,
       tagsJson,
+      data.locationName || null,
+      data.latitude ?? null,
+      data.longitude ?? null,
       isoNow,
       isoNow,
     ]
   );
 
   return getTransaction(id)!;
+}
+
+export interface LocationGuess {
+  accountId: string | null;
+  accountName: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  matchCount: number;
+  radiusMeters: number;
+}
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function pickTypicalId(
+  items: Array<{ id: string; timestamp: number }>
+): string | null {
+  if (items.length === 0) return null;
+  const counts = new Map<string, { count: number; latestTs: number }>();
+  for (const item of items) {
+    const prev = counts.get(item.id);
+    if (prev) {
+      prev.count += 1;
+      if (item.timestamp > prev.latestTs) prev.latestTs = item.timestamp;
+    } else {
+      counts.set(item.id, { count: 1, latestTs: item.timestamp });
+    }
+  }
+  let bestId: string | null = null;
+  let bestCount = -1;
+  let bestTs = -1;
+  for (const [id, stat] of counts.entries()) {
+    if (stat.count > bestCount || (stat.count === bestCount && stat.latestTs > bestTs)) {
+      bestId = id;
+      bestCount = stat.count;
+      bestTs = stat.latestTs;
+    }
+  }
+  return bestId;
+}
+
+export function guessDefaultsFromLocation(
+  latitude: number,
+  longitude: number,
+  radiusMeters = 20,
+  txnType: TransactionType = 'expense'
+): LocationGuess {
+  const db = getDatabase();
+  // Fast bounding-box prefilter (~0.0004 deg is ~44m at equator, safely covers 20m radius)
+  const latDelta = Math.max(radiusMeters / 111000, 0.0003);
+  const cosLat = Math.max(Math.cos((latitude * Math.PI) / 180), 0.1);
+  const lonDelta = latDelta / cosLat;
+
+  const rows = db.getAllSync<any>(
+    `SELECT
+       t.account_id,
+       t.category_id,
+       t.type,
+       t.latitude,
+       t.longitude,
+       t.timestamp_unix,
+       a.name as account_name,
+       a.archived as account_archived,
+       c.name as category_name,
+       c.archived as category_archived
+     FROM transactions t
+     LEFT JOIN accounts a ON t.account_id = a.id
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+       AND t.latitude IS NOT NULL
+       AND t.longitude IS NOT NULL
+       AND t.latitude BETWEEN ? AND ?
+       AND t.longitude BETWEEN ? AND ?;`,
+    [latitude - latDelta, latitude + latDelta, longitude - lonDelta, longitude + lonDelta]
+  );
+
+  const nearby = rows.filter(
+    (r) => haversineMeters(latitude, longitude, Number(r.latitude), Number(r.longitude)) <= radiusMeters
+  );
+
+  if (nearby.length === 0) {
+    return {
+      accountId: null,
+      accountName: null,
+      categoryId: null,
+      categoryName: null,
+      matchCount: 0,
+      radiusMeters,
+    };
+  }
+
+  const accountItems = nearby
+    .filter((r) => r.account_id && !r.account_archived)
+    .map((r) => ({ id: String(r.account_id), timestamp: Number(r.timestamp_unix || 0) }));
+  const guessedAccountId = pickTypicalId(accountItems);
+  const accountMatch = guessedAccountId
+    ? nearby.find((r) => String(r.account_id) === guessedAccountId)
+    : null;
+
+  const categoryItems = nearby
+    .filter((r) => r.category_id && !r.category_archived && r.type === txnType)
+    .map((r) => ({ id: String(r.category_id), timestamp: Number(r.timestamp_unix || 0) }));
+  const guessedCategoryId = pickTypicalId(categoryItems);
+  const categoryMatch = guessedCategoryId
+    ? nearby.find((r) => String(r.category_id) === guessedCategoryId)
+    : null;
+
+  return {
+    accountId: guessedAccountId,
+    accountName: accountMatch?.account_name || null,
+    categoryId: guessedCategoryId,
+    categoryName: categoryMatch?.category_name || null,
+    matchCount: nearby.length,
+    radiusMeters,
+  };
 }
 
 export function updateTransaction(

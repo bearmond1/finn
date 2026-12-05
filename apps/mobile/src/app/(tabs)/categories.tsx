@@ -71,7 +71,6 @@ export default function CategoriesScreen() {
 
   const tree = useMemo(() => buildCategoryTree(visibleCategories), [visibleCategories]);
 
-  // Compute eligible parent categories (exclude self and descendants when editing)
   const parentOptions = useMemo(() => {
     if (!editingCategory) return categories;
     const byParent = new Map<string, string[]>();
@@ -232,32 +231,34 @@ export default function CategoriesScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+    <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
-        {/* Filter + Add Bar */}
-        <View style={styles.topControls}>
-          <View style={styles.filterBar}>
-            {(['all', 'expense', 'income'] as FilterMode[]).map((mode) => (
-              <TouchableOpacity
-                key={mode}
-                style={[styles.filterBtn, filterMode === mode && styles.filterBtnActive]}
-                onPress={() => setFilterMode(mode)}>
-                <Text
-                  style={[
-                    styles.filterText,
-                    filterMode === mode && styles.filterTextActive,
-                  ]}>
-                  {mode === 'all' ? 'All' : mode === 'expense' ? 'Expenses' : 'Income'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Categories</Text>
           <TouchableOpacity
-            style={styles.addPrimaryBtn}
+            style={styles.addBtn}
             onPress={() => openCreateModal(null)}>
-            <Text style={styles.addPrimaryText}>+ Add Category</Text>
+            <Text style={styles.addBtnText}>+ Add</Text>
           </TouchableOpacity>
+        </View>
+
+        {/* Filter Bar */}
+        <View style={styles.filterBar}>
+          {(['all', 'expense', 'income'] as FilterMode[]).map((mode) => (
+            <TouchableOpacity
+              key={mode}
+              style={[styles.filterBtn, filterMode === mode && styles.filterBtnActive]}
+              onPress={() => setFilterMode(mode)}>
+              <Text
+                style={[
+                  styles.filterText,
+                  filterMode === mode && styles.filterTextActive,
+                ]}>
+                {mode === 'all' ? 'All' : mode === 'expense' ? 'Expenses' : 'Income'}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Category Tree List */}
@@ -403,18 +404,37 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: 20,
+    paddingTop: 16,
   },
-  topControls: {
-    gap: 10,
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 14,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  addBtn: {
+    backgroundColor: '#007AFF',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+  },
+  addBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 14,
   },
   filterBar: {
     flexDirection: 'row',
     backgroundColor: '#E9ECEF',
     borderRadius: 12,
     padding: 3,
+    marginBottom: 14,
   },
   filterBtn: {
     flex: 1,
@@ -433,19 +453,8 @@ const styles = StyleSheet.create({
   filterTextActive: {
     color: '#212529',
   },
-  addPrimaryBtn: {
-    backgroundColor: '#007AFF',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  addPrimaryText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: 110,
     gap: 8,
   },
   catCard: {

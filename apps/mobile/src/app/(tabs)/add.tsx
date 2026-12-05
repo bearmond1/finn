@@ -1,7 +1,9 @@
 import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
@@ -27,10 +29,19 @@ import {
   listTopUsedCategories,
 } from '@/db/repo';
 import { Account, Category, TransactionType } from '@/db/types';
+import {
+  getLocationSnapshot,
+  NEARBY_RADIUS_METERS,
+  refreshLocationAndGuess,
+  useLocationSnapshot,
+} from '@/services/location';
+
+const SWIPE_SAVE_THRESHOLD = -80;
 
 export default function AddTransactionScreen() {
   const params = useLocalSearchParams<{ accountId?: string }>();
   const amountInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const loc = useLocationSnapshot();
 
   const [type, setType] = useState<TransactionType>('expense');
   const [amountStr, setAmountStr] = useState('');
@@ -46,11 +57,24 @@ export default function AddTransactionScreen() {
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [treeModalVisible, setTreeModalVisible] = useState(false);
 
+  const accountManuallyPickedRef = useRef(false);
+  const categoryManuallyPickedRef = useRef(false);
+  const swipeX = useRef(new Animated.Value(0)).current;
+  const [swipeReady, setSwipeReady] = useState(false);
+
   const [currentTime, setCurrentTime] = useState({
     date: getCurrentDateString(),
     time: getCurrentTimeString(),
     tz: getSystemTimezoneString(),
   });
+
+  const parsedAmount = useMemo(() => {
+    const val = parseFloat(amountStr.replace(',', '.'));
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }, [amountStr]);
+
+  const hasValidAmountRef = useRef(false);
+  hasValidAmountRef.current = parsedAmount !== null;
 
   const loadDependencies = useCallback(
     (txnType: TransactionType) => {
@@ -58,24 +82,42 @@ export default function AddTransactionScreen() {
         const accs = listAccounts();
         setAccounts(accs);
 
-        const paramAcc = params.accountId
-          ? accs.find((a) => a.id === params.accountId) || null
-          : null;
-        setSelectedAccount((prev) => {
-          if (paramAcc) return paramAcc;
-          if (prev && accs.some((a) => a.id === prev.id)) {
-            return accs.find((a) => a.id === prev.id) || prev;
-          }
-          return getLastActiveAccount() || (accs.length > 0 ? accs[0] : null);
-        });
-
         const allCats = listCategories();
         setCategories(allCats);
 
         const top = listTopUsedCategories(txnType, 8);
         setTopCategories(top);
 
+        const snap = getLocationSnapshot();
+        const paramAcc = params.accountId
+          ? accs.find((a) => a.id === params.accountId) || null
+          : null;
+        const guessedAcc = snap.guess?.accountId
+          ? accs.find((a) => a.id === snap.guess?.accountId) || null
+          : null;
+
+        setSelectedAccount((prev) => {
+          if (paramAcc) return paramAcc;
+          if (accountManuallyPickedRef.current && prev && accs.some((a) => a.id === prev.id)) {
+            return accs.find((a) => a.id === prev.id) || prev;
+          }
+          if (guessedAcc) return guessedAcc;
+          if (prev && accs.some((a) => a.id === prev.id)) {
+            return accs.find((a) => a.id === prev.id) || prev;
+          }
+          return getLastActiveAccount() || (accs.length > 0 ? accs[0] : null);
+        });
+
+        const guessedCat =
+          txnType === 'expense' && snap.guess?.categoryId
+            ? allCats.find((c) => c.id === snap.guess?.categoryId) || null
+            : null;
+
         setSelectedCategory((prev) => {
+          if (categoryManuallyPickedRef.current && prev && allCats.some((c) => c.id === prev.id)) {
+            return allCats.find((c) => c.id === prev.id) || prev;
+          }
+          if (guessedCat) return guessedCat;
           if (prev && allCats.some((c) => c.id === prev.id)) {
             return allCats.find((c) => c.id === prev.id) || prev;
           }
@@ -88,10 +130,33 @@ export default function AddTransactionScreen() {
     [params.accountId]
   );
 
+  // Apply fresh location-based guess whenever location updates (on app open / screen unlock)
+  useEffect(() => {
+    const guess = loc.guess;
+    if (!guess || guess.matchCount === 0) return;
+
+    if (!params.accountId && !accountManuallyPickedRef.current && guess.accountId) {
+      const matchAcc = accounts.find((a) => a.id === guess.accountId);
+      if (matchAcc) setSelectedAccount(matchAcc);
+    }
+    if (type === 'expense' && !categoryManuallyPickedRef.current && guess.categoryId) {
+      const matchCat = categories.find((c) => c.id === guess.categoryId);
+      if (matchCat) setSelectedCategory(matchCat);
+    }
+  }, [loc.guess, loc.updatedAt, accounts, categories, params.accountId, type]);
+
   // Reload data and automatically open decimal numpad on every screen focus
   useFocusEffect(
     useCallback(() => {
+      accountManuallyPickedRef.current = false;
+      categoryManuallyPickedRef.current = false;
       loadDependencies(type);
+
+      // Refresh location if stale (> 30s) or missing
+      const snap = getLocationSnapshot();
+      if (!snap.updatedAt || Date.now() - snap.updatedAt > 30000) {
+        refreshLocationAndGuess();
+      }
 
       let focusTimeout: ReturnType<typeof setTimeout> | null = null;
       const rafId = requestAnimationFrame(() => {
@@ -120,10 +185,17 @@ export default function AddTransactionScreen() {
 
   const handleTypeChange = (newType: TransactionType) => {
     setType(newType);
+    categoryManuallyPickedRef.current = false;
     const top = listTopUsedCategories(newType, 8);
     setTopCategories(top);
-    const defaultCat = getDefaultCategory(newType);
-    setSelectedCategory(defaultCat);
+
+    const snap = getLocationSnapshot();
+    const guessedCat =
+      newType === 'expense' && snap.guess?.categoryId
+        ? categories.find((c) => c.id === snap.guess?.categoryId) || null
+        : null;
+    setSelectedCategory(guessedCat || getDefaultCategory(newType));
+
     if (newType === 'transfer' && selectedAccount) {
       const otherSameCurrency = accounts.find(
         (a) => a.id !== selectedAccount.id && a.currency === selectedAccount.currency
@@ -132,7 +204,7 @@ export default function AddTransactionScreen() {
     }
   };
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
     const normalized = amountStr.replace(',', '.');
     const amount = parseFloat(normalized);
     if (isNaN(amount) || amount <= 0) {
@@ -164,6 +236,8 @@ export default function AddTransactionScreen() {
       }
     }
 
+    const snap = getLocationSnapshot();
+
     try {
       createTransaction({
         amount,
@@ -173,20 +247,66 @@ export default function AddTransactionScreen() {
         categoryId: type === 'transfer' ? null : selectedCategory?.id,
         payee: payee.trim() || null,
         note: note.trim() || null,
+        locationName: snap.locationName,
+        latitude: snap.latitude,
+        longitude: snap.longitude,
       });
 
       setAmountStr('');
       setPayee('');
       setNote('');
+      accountManuallyPickedRef.current = false;
+      categoryManuallyPickedRef.current = false;
       router.replace('/' as any);
     } catch (e: any) {
       Alert.alert('Error Saving Transaction', e.message || 'Unknown error');
     }
-  };
+  }, [amountStr, note, payee, selectedAccount, selectedCategory, toAccount, type]);
+
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+
+  // Swipe left anywhere on the form (outside horizontal scroll rows) when amount is typed to save
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, gs) =>
+        hasValidAmountRef.current &&
+        gs.dx < -18 &&
+        Math.abs(gs.dx) > Math.abs(gs.dy) * 1.4,
+      onPanResponderMove: (_evt, gs) => {
+        if (gs.dx < 0) {
+          const clamped = Math.max(gs.dx, -140);
+          swipeX.setValue(clamped);
+          setSwipeReady(clamped <= SWIPE_SAVE_THRESHOLD);
+        }
+      },
+      onPanResponderRelease: (_evt, gs) => {
+        const shouldSave =
+          hasValidAmountRef.current &&
+          (gs.dx <= SWIPE_SAVE_THRESHOLD || (gs.vx <= -0.55 && gs.dx <= -45));
+
+        Animated.spring(swipeX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+        setSwipeReady(false);
+
+        if (shouldSave) {
+          handleSaveRef.current();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(swipeX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+        setSwipeReady(false);
+      },
+    })
+  ).current;
 
   const categoryPathMap = useMemo(() => buildCategoryPathMap(categories), [categories]);
 
-  // Quick list: top used categories, always keeping currently selected category visible
   const quickCategories = useMemo(() => {
     if (!selectedCategory) return topCategories;
     if (topCategories.some((c) => c.id === selectedCategory.id)) {
@@ -206,11 +326,26 @@ export default function AddTransactionScreen() {
     ? categoryPathMap.get(selectedCategory.id) || selectedCategory.name
     : 'None';
 
+  const locationLabel = useMemo(() => {
+    if (loc.latitude !== null && loc.longitude !== null) {
+      const place =
+        loc.locationName || `${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}`;
+      if (loc.guess && loc.guess.matchCount > 0) {
+        return `📍 ${place} • Preset from ${loc.guess.matchCount} nearby (≤${NEARBY_RADIUS_METERS}m)`;
+      }
+      return `📍 ${place}`;
+    }
+    if (loc.loading) return '📍 Acquiring GPS location...';
+    if (loc.permissionStatus === 'denied') return '📍 Location permission denied (tap to retry)';
+    return '📍 Tap to attach GPS location';
+  }, [loc]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.container}>
+        style={styles.container}
+        {...panResponder.panHandlers}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           {/* Header */}
           <View style={styles.topBar}>
@@ -221,6 +356,24 @@ export default function AddTransactionScreen() {
               </Text>
             </View>
           </View>
+
+          {/* GPS / Nearby Guess Status Pill */}
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={[
+              styles.locationPill,
+              loc.guess && loc.guess.matchCount > 0 && styles.locationPillMatched,
+            ]}
+            onPress={() => refreshLocationAndGuess()}>
+            <Text
+              style={[
+                styles.locationPillText,
+                loc.guess && loc.guess.matchCount > 0 && styles.locationPillTextMatched,
+              ]}
+              numberOfLines={1}>
+              {locationLabel}
+            </Text>
+          </TouchableOpacity>
 
           {/* Type Selector */}
           <View style={styles.typeSwitcher}>
@@ -236,26 +389,42 @@ export default function AddTransactionScreen() {
             ))}
           </View>
 
-          {/* Amount Input (auto-opens numpad on focus) */}
-          <TouchableOpacity
-            activeOpacity={1}
-            style={styles.amountContainer}
-            onPress={() => amountInputRef.current?.focus()}>
-            <Text style={styles.currencySymbol}>
-              {selectedAccount ? selectedAccount.currency : '$'}
-            </Text>
-            <TextInput
-              ref={amountInputRef}
-              style={styles.amountInput}
-              keyboardType="decimal-pad"
-              showSoftInputOnFocus
-              placeholder="0.00"
-              placeholderTextColor="#CED4DA"
-              value={amountStr}
-              onChangeText={setAmountStr}
-              autoFocus
-            />
-          </TouchableOpacity>
+          {/* Amount Input Card with Swipe-Left Feedback */}
+          <View style={styles.amountWrapper}>
+            {parsedAmount !== null && (
+              <View style={[styles.swipeBackdrop, swipeReady && styles.swipeBackdropReady]}>
+                <Text style={styles.swipeBackdropText}>
+                  {swipeReady ? '✓ Release to Save' : '← Swipe Left'}
+                </Text>
+              </View>
+            )}
+            <Animated.View style={{ transform: [{ translateX: swipeX }] }}>
+              <TouchableOpacity
+                activeOpacity={1}
+                style={styles.amountContainer}
+                onPress={() => amountInputRef.current?.focus()}>
+                <View style={styles.amountInputRow}>
+                  <Text style={styles.currencySymbol}>
+                    {selectedAccount ? selectedAccount.currency : '$'}
+                  </Text>
+                  <TextInput
+                    ref={amountInputRef}
+                    style={styles.amountInput}
+                    keyboardType="decimal-pad"
+                    showSoftInputOnFocus
+                    placeholder="0.00"
+                    placeholderTextColor="#CED4DA"
+                    value={amountStr}
+                    onChangeText={setAmountStr}
+                    autoFocus
+                  />
+                </View>
+                {parsedAmount !== null && (
+                  <Text style={styles.swipeHint}>← Swipe left to save record</Text>
+                )}
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
 
           {/* Account Selector */}
           <View style={styles.section}>
@@ -272,6 +441,7 @@ export default function AddTransactionScreen() {
                   key={acc.id}
                   style={[styles.chip, selectedAccount?.id === acc.id && styles.chipActive]}
                   onPress={() => {
+                    accountManuallyPickedRef.current = true;
                     setSelectedAccount(acc);
                     if (type === 'transfer') {
                       const nextTarget = accounts.find(
@@ -344,7 +514,10 @@ export default function AddTransactionScreen() {
                   <TouchableOpacity
                     key={cat.id}
                     style={[styles.chip, selectedCategory?.id === cat.id && styles.chipActive]}
-                    onPress={() => setSelectedCategory(cat)}>
+                    onPress={() => {
+                      categoryManuallyPickedRef.current = true;
+                      setSelectedCategory(cat);
+                    }}>
                     <Text style={styles.chipIcon}>{cat.icon || '📦'}</Text>
                     <Text
                       style={[
@@ -409,7 +582,10 @@ export default function AddTransactionScreen() {
         categories={categories}
         type={type}
         selectedCategoryId={selectedCategory?.id}
-        onSelect={(cat) => setSelectedCategory(cat)}
+        onSelect={(cat) => {
+          categoryManuallyPickedRef.current = true;
+          setSelectedCategory(cat);
+        }}
         onClose={() => setTreeModalVisible(false)}
         onManage={() => router.push('/categories' as any)}
       />
@@ -433,7 +609,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 10,
   },
   screenTitle: {
     fontSize: 22,
@@ -450,6 +626,25 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#495057',
     fontWeight: '500',
+  },
+  locationPill: {
+    backgroundColor: '#EDF2F7',
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginBottom: 14,
+  },
+  locationPillMatched: {
+    backgroundColor: '#E8F5E9',
+  },
+  locationPillText: {
+    fontSize: 12,
+    color: '#495057',
+    fontWeight: '500',
+  },
+  locationPillTextMatched: {
+    color: '#1B5E20',
+    fontWeight: '600',
   },
   typeSwitcher: {
     flexDirection: 'row',
@@ -478,16 +673,46 @@ const styles = StyleSheet.create({
   typeBtnTextActive: {
     color: '#212529',
   },
+  amountWrapper: {
+    position: 'relative',
+    marginBottom: 18,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  swipeBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#007AFF',
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingRight: 20,
+  },
+  swipeBackdropReady: {
+    backgroundColor: '#2E7D32',
+  },
+  swipeBackdropText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+  },
   amountContainer: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
-    padding: 18,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E9ECEF',
-    marginBottom: 18,
+  },
+  amountInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   currencySymbol: {
     fontSize: 30,
@@ -500,6 +725,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
     minWidth: 120,
+  },
+  swipeHint: {
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#007AFF',
   },
   section: {
     marginBottom: 18,
