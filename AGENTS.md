@@ -59,6 +59,9 @@ tests/                        # Fast, zero-dependency pytest test suite
    - Every time `apps/mobile` is rebuilt or updated, an Android `.apk` (`finn-<tag>.apk`) MUST be built and attached to a GitHub Release.
    - Automated via `.github/workflows/android-apk-release.yml` on pushes touching `apps/mobile/**` or `packages/api-client/**`, and runnable locally via `scripts/build-release-apk.ps1` / `scripts/build-release-apk.sh`.
    - Never commit `.apk` binaries directly into Git; distribute them strictly as GitHub Release assets.
+7. **Keyboard-Safe Mobile Screens & Modals**:
+   - Every existing and future screen or modal in `apps/mobile` that contains text/numeric inputs MUST adjust smoothly for the soft keyboard (`android.softwareKeyboardLayoutMode: "resize"`, `KeyboardAvoidingView`, `KeyboardSheetModal`, and `keyboardShouldPersistTaps="handled"`).
+   - Opening the keyboard must never close an input modal or obscure the active input field.
 
 ---
 

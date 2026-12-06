@@ -7,3 +7,4 @@ Key Rules:
 3. Local DB is the single source of truth for sync.
 4. Run `pytest`, `ruff check .`, and `scripts/check.ps1` before concluding any edit.
 5. Every mobile app rebuild must build an Android `.apk` and attach it to GitHub Releases (`.github/workflows/android-apk-release.yml` or `scripts/build-release-apk.ps1`). Never commit `.apk` files to Git.
+6. Every mobile screen and modal (existing and future) must adjust cleanly for the on-screen keyboard (`KeyboardSheetModal` / `KeyboardAvoidingView` + `keyboardShouldPersistTaps="handled"`). Opening the keyboard must never dismiss an input modal.

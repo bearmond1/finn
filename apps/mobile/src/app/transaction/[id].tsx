@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,9 +21,13 @@ import {
   updateTransaction,
 } from '@/db/repo';
 import { Category, Transaction } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { formatMoney } from '@/utils/format';
 
 export default function TransactionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const magnetic = useMagneticScroll();
+
   const [txn, setTxn] = useState<Transaction | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -107,186 +113,216 @@ export default function TransactionDetailScreen() {
     parsedTags = [];
   }
 
+  const hasCoords = txn.latitude != null && txn.longitude != null;
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        {/* Hero Card */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroIconBox}>
-            <Text style={styles.heroIcon}>
-              {isTransfer ? '⇄' : txn.category_icon || '📦'}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.flex}>
+        <ScrollView
+          ref={magnetic.scrollRef}
+          onLayout={magnetic.onLayout}
+          onContentSizeChange={magnetic.onContentSizeChange}
+          onScrollEndDrag={magnetic.onScrollEndDrag}
+          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          contentContainerStyle={[
+            styles.container,
+            { paddingBottom: magnetic.spacerHeight },
+          ]}
+          keyboardShouldPersistTaps="handled">
+          {/* Hero Card */}
+          <View style={styles.heroCard}>
+            <View style={styles.heroIconBox}>
+              <Text style={styles.heroIcon}>
+                {isTransfer ? '⇄' : txn.category_icon || '📦'}
+              </Text>
+            </View>
+            <View style={styles.typeBadge}>
+              <Text style={styles.typeBadgeText}>{txn.type.toUpperCase()}</Text>
+            </View>
+            <Text style={[styles.heroAmount, { color: amountColor }]}>
+              {sign} {txn.currency} {formatMoney(Number(txn.amount))}
+            </Text>
+            <Text style={styles.heroSubtitle}>
+              {txn.payee || txn.category_name || txn.type}
             </Text>
           </View>
-          <View style={styles.typeBadge}>
-            <Text style={styles.typeBadgeText}>{txn.type.toUpperCase()}</Text>
-          </View>
-          <Text style={[styles.heroAmount, { color: amountColor }]}>
-            {sign} {txn.currency} {Number(txn.amount).toFixed(2)}
-          </Text>
-          <Text style={styles.heroSubtitle}>
-            {txn.payee || txn.category_name || txn.type}
-          </Text>
-        </View>
 
-        {/* Details or Edit Form */}
-        {editing ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Edit Transaction</Text>
+          {/* Details or Edit Form */}
+          {editing ? (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Edit Transaction</Text>
 
-            {!isTransfer && (
-              <>
-                <Text style={styles.fieldLabel}>Category</Text>
+              {!isTransfer && (
+                <>
+                  <Text style={styles.fieldLabel}>Category</Text>
+                  <TouchableOpacity
+                    style={styles.pickerBtn}
+                    onPress={() => setTreeVisible(true)}>
+                    <Text style={styles.pickerBtnText}>
+                      {selectedCategory
+                        ? `${selectedCategory.icon || '📦'} ${selectedCategory.name}`
+                        : 'Choose category'}
+                    </Text>
+                    <Text style={styles.pickerChevron}>▾</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              <Text style={styles.fieldLabel}>Payee / Merchant</Text>
+              <TextInput
+                style={styles.input}
+                value={payee}
+                onChangeText={setPayee}
+                placeholder="Payee name"
+                placeholderTextColor="#ADB5BD"
+              />
+
+              <Text style={styles.fieldLabel}>Note</Text>
+              <TextInput
+                style={[styles.input, styles.noteInput]}
+                value={note}
+                onChangeText={setNote}
+                placeholder="Optional note"
+                placeholderTextColor="#ADB5BD"
+                multiline
+              />
+
+              <View style={styles.editActions}>
                 <TouchableOpacity
-                  style={styles.pickerBtn}
-                  onPress={() => setTreeVisible(true)}>
-                  <Text style={styles.pickerBtnText}>
-                    {selectedCategory
-                      ? `${selectedCategory.icon || '📦'} ${selectedCategory.name}`
-                      : 'Choose category'}
-                  </Text>
-                  <Text style={styles.pickerChevron}>▾</Text>
+                  style={styles.cancelBtn}
+                  onPress={() => {
+                    setEditing(false);
+                    loadTxn();
+                  }}>
+                  <Text style={styles.cancelBtnText}>Cancel</Text>
                 </TouchableOpacity>
-              </>
-            )}
-
-            <Text style={styles.fieldLabel}>Payee / Merchant</Text>
-            <TextInput
-              style={styles.input}
-              value={payee}
-              onChangeText={setPayee}
-              placeholder="Payee name"
-              placeholderTextColor="#ADB5BD"
-            />
-
-            <Text style={styles.fieldLabel}>Note</Text>
-            <TextInput
-              style={[styles.input, styles.noteInput]}
-              value={note}
-              onChangeText={setNote}
-              placeholder="Optional note"
-              placeholderTextColor="#ADB5BD"
-              multiline
-            />
-
-            <View style={styles.editActions}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => {
-                  setEditing(false);
-                  loadTxn();
-                }}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.saveBtn} onPress={handleSaveEdit}>
-                <Text style={styles.saveBtnText}>Save</Text>
-              </TouchableOpacity>
+                <TouchableOpacity style={styles.saveBtn} onPress={handleSaveEdit}>
+                  <Text style={styles.saveBtnText}>Save</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
-        ) : (
-          <View style={styles.card}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardTitle}>Details</Text>
-              <TouchableOpacity onPress={() => setEditing(true)}>
-                <Text style={styles.editLink}>Edit</Text>
-              </TouchableOpacity>
-            </View>
+          ) : (
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardTitle}>Details</Text>
+                <TouchableOpacity onPress={() => setEditing(true)}>
+                  <Text style={styles.editLink}>Edit</Text>
+                </TouchableOpacity>
+              </View>
 
-            <TouchableOpacity
-              style={styles.detailRow}
-              onPress={() => router.push(`/account/${txn.account_id}` as any)}>
-              <Text style={styles.detailLabel}>
-                {isTransfer ? 'From Account' : 'Account'}
-              </Text>
-              <Text style={styles.detailLinkValue}>
-                {txn.account_name || txn.account_id} ›
-              </Text>
-            </TouchableOpacity>
-
-            {isTransfer && txn.to_account_id && (
               <TouchableOpacity
                 style={styles.detailRow}
-                onPress={() => router.push(`/account/${txn.to_account_id}` as any)}>
-                <Text style={styles.detailLabel}>To Account</Text>
+                onPress={() => router.push(`/account/${txn.account_id}` as any)}>
+                <Text style={styles.detailLabel}>
+                  {isTransfer ? 'From Account' : 'Account'}
+                </Text>
                 <Text style={styles.detailLinkValue}>
-                  {txn.to_account_name || txn.to_account_id} ›
+                  {txn.account_name || txn.account_id} ›
                 </Text>
               </TouchableOpacity>
-            )}
 
-            {!isTransfer && (
+              {isTransfer && txn.to_account_id && (
+                <TouchableOpacity
+                  style={styles.detailRow}
+                  onPress={() => router.push(`/account/${txn.to_account_id}` as any)}>
+                  <Text style={styles.detailLabel}>To Account</Text>
+                  <Text style={styles.detailLinkValue}>
+                    {txn.to_account_name || txn.to_account_id} ›
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {!isTransfer && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Category</Text>
+                  <Text style={styles.detailValue}>
+                    {txn.category_icon ? `${txn.category_icon} ` : ''}
+                    {txn.category_path || txn.category_name || 'Uncategorized'}
+                  </Text>
+                </View>
+              )}
+
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Category</Text>
+                <Text style={styles.detailLabel}>Date & Time</Text>
                 <Text style={styles.detailValue}>
-                  {txn.category_icon ? `${txn.category_icon} ` : ''}
-                  {txn.category_path || txn.category_name || 'Uncategorized'}
+                  {txn.date}
+                  {txn.time ? ` ${txn.time}` : ''}
+                  {txn.timezone ? ` (${txn.timezone})` : ''}
                 </Text>
               </View>
-            )}
 
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Date & Time</Text>
-              <Text style={styles.detailValue}>
-                {txn.date}
-                {txn.time ? ` ${txn.time}` : ''}
-                {txn.timezone ? ` (${txn.timezone})` : ''}
-              </Text>
-            </View>
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Currency</Text>
-              <Text style={styles.detailValue}>{txn.currency}</Text>
-            </View>
-
-            {txn.payee ? (
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Payee</Text>
-                <Text style={styles.detailValue}>{txn.payee}</Text>
+                <Text style={styles.detailLabel}>Currency</Text>
+                <Text style={styles.detailValue}>{txn.currency}</Text>
               </View>
-            ) : null}
 
-            {txn.note ? (
-              <View style={styles.detailBlock}>
-                <Text style={styles.detailLabel}>Note</Text>
-                <Text style={styles.noteText}>{txn.note}</Text>
-              </View>
-            ) : null}
+              {txn.payee ? (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Payee</Text>
+                  <Text style={styles.detailValue}>{txn.payee}</Text>
+                </View>
+              ) : null}
 
-            {parsedTags.length > 0 && (
+              {txn.note ? (
+                <View style={styles.detailBlock}>
+                  <Text style={styles.detailLabel}>Note</Text>
+                  <Text style={styles.noteText}>{txn.note}</Text>
+                </View>
+              ) : null}
+
+              {parsedTags.length > 0 && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Tags</Text>
+                  <Text style={styles.detailValue}>{parsedTags.join(', ')}</Text>
+                </View>
+              )}
+
+              {(txn.location_name || hasCoords) ? (
+                <TouchableOpacity
+                  style={styles.detailRow}
+                  onPress={() =>
+                    router.push(
+                      hasCoords
+                        ? ({
+                            pathname: '/map',
+                            params: {
+                              lat: String(txn.latitude),
+                              lon: String(txn.longitude),
+                            },
+                          } as any)
+                        : ('/map' as any)
+                    )
+                  }>
+                  <Text style={styles.detailLabel}>Location</Text>
+                  <Text style={styles.detailLinkValue}>
+                    {txn.location_name ? `${txn.location_name}\n` : ''}
+                    {hasCoords
+                      ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)} ›`
+                      : 'Open Map ›'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Tags</Text>
-                <Text style={styles.detailValue}>{parsedTags.join(', ')}</Text>
+                <Text style={styles.detailLabel}>Unix Time</Text>
+                <Text style={styles.monoValue}>{txn.timestamp_unix}</Text>
               </View>
-            )}
 
-            {(txn.location_name || (txn.latitude != null && txn.longitude != null)) ? (
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Location</Text>
-                <Text style={styles.detailValue}>
-                  {txn.location_name ? `${txn.location_name}\n` : ''}
-                  {txn.latitude != null && txn.longitude != null
-                    ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)}`
-                    : ''}
-                </Text>
+                <Text style={styles.detailLabel}>Record ID</Text>
+                <Text style={styles.monoValue}>{txn.id.slice(0, 8)}…</Text>
               </View>
-            ) : null}
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Unix Time</Text>
-              <Text style={styles.monoValue}>{txn.timestamp_unix}</Text>
             </View>
+          )}
 
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Record ID</Text>
-              <Text style={styles.monoValue}>{txn.id.slice(0, 8)}…</Text>
-            </View>
-          </View>
-        )}
-
-        {/* Delete Action */}
-        <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
-          <Text style={styles.deleteBtnText}>Delete Transaction</Text>
-        </TouchableOpacity>
-      </ScrollView>
+          {/* Delete Action */}
+          <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
+            <Text style={styles.deleteBtnText}>Delete Transaction</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <CategoryTreeModal
         visible={treeVisible}
@@ -306,9 +342,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8F9FA',
   },
+  flex: {
+    flex: 1,
+  },
   container: {
     padding: 20,
-    paddingBottom: 40,
     gap: 16,
   },
   emptyWrap: {

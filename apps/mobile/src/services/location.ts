@@ -10,6 +10,7 @@ export interface LocationSnapshot {
   latitude: number | null;
   longitude: number | null;
   locationName: string | null;
+  isoCountryCode: string | null;
   accuracy: number | null;
   permissionStatus: 'unknown' | 'granted' | 'denied';
   loading: boolean;
@@ -23,6 +24,7 @@ let currentSnapshot: LocationSnapshot = {
   latitude: null,
   longitude: null,
   locationName: null,
+  isoCountryCode: null,
   accuracy: null,
   permissionStatus: 'unknown',
   loading: false,
@@ -70,7 +72,7 @@ function formatGeocodePlace(place: Location.LocationGeocodedAddress): string | n
 function applyCoords(latitude: number, longitude: number, accuracy: number | null) {
   let guess: LocationGuess | null = null;
   try {
-    guess = guessDefaultsFromLocation(latitude, longitude, NEARBY_RADIUS_METERS, 'expense');
+    guess = guessDefaultsFromLocation(latitude, longitude, NEARBY_RADIUS_METERS);
   } catch (e) {
     console.warn('Location guess failed:', e);
   }
@@ -138,9 +140,11 @@ export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {
           .then((places) => {
             if (places && places.length > 0) {
               const formatted = formatGeocodePlace(places[0]);
-              if (formatted) {
-                emit({ locationName: formatted });
-              }
+              const iso = places[0].isoCountryCode || null;
+              emit({
+                locationName: formatted ?? currentSnapshot.locationName,
+                isoCountryCode: iso ?? currentSnapshot.isoCountryCode,
+              });
             }
           })
           .catch(() => {

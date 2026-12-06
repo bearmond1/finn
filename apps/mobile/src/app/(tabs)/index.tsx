@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -12,14 +12,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
-import { listAccounts, listTransactions } from '@/db/repo';
+import { getBaseCurrency, listAccounts, listTransactions } from '@/db/repo';
 import { Account, Transaction } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import {
+  convertToBaseCurrency,
+  getCachedOrFallbackRates,
+  getExchangeRates,
+} from '@/services/exchange-rates';
+import { formatMoney } from '@/utils/format';
 
 export default function FeedScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [baseCurrency, setBaseCurrency] = useState('USD');
+  const [fxRates, setFxRates] = useState<Record<string, number>>({});
+  const [fxSource, setFxSource] = useState<'live' | 'cache' | 'fallback'>('cache');
   const [refreshing, setRefreshing] = useState(false);
+
+  const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
   const loadData = useCallback(() => {
     try {
@@ -27,6 +39,23 @@ export default function FeedScreen() {
       setAccounts(accs);
       const txns = listTransactions(100, 0, selectedAccountId);
       setTransactions(txns);
+
+      const base = getBaseCurrency();
+      setBaseCurrency(base);
+      const cached = getCachedOrFallbackRates(base);
+      setFxRates(cached.rates);
+      setFxSource(cached.source);
+
+      // Refresh FX rates in background if multiple currencies exist
+      const hasMultiCurrency = accs.some(
+        (a) => a.currency.toUpperCase() !== base.toUpperCase()
+      );
+      if (hasMultiCurrency) {
+        getExchangeRates(base).then((res) => {
+          setFxRates(res.rates);
+          setFxSource(res.source);
+        });
+      }
     } catch (e) {
       console.error('Error loading feed data:', e);
     }
@@ -38,14 +67,30 @@ export default function FeedScreen() {
     }, [loadData])
   );
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
     loadData();
+    const base = getBaseCurrency();
+    const res = await getExchangeRates(base, true);
+    setFxRates(res.rates);
+    setFxSource(res.source);
     setRefreshing(false);
   };
 
-  const totalNetWorth = accounts.reduce((acc, curr) => acc + (curr.balance || 0), 0);
-  const primaryCurrency = accounts.length > 0 ? accounts[0].currency : 'USD';
+  const hasMultiCurrency = useMemo(
+    () => accounts.some((a) => a.currency.toUpperCase() !== baseCurrency.toUpperCase()),
+    [accounts, baseCurrency]
+  );
+
+  const totalNetWorth = useMemo(
+    () =>
+      accounts.reduce(
+        (acc, curr) =>
+          acc + convertToBaseCurrency(curr.balance || 0, curr.currency, baseCurrency, fxRates),
+        0
+      ),
+    [accounts, baseCurrency, fxRates]
+  );
 
   const openNewTransaction = () => {
     if (selectedAccountId) {
@@ -58,15 +103,18 @@ export default function FeedScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
-        {/* Header / Net Worth Banner */}
+        {/* Header / Net Worth Banner in Base Currency */}
         <View style={styles.header}>
-          <Text style={styles.headerSubtitle}>Net Worth</Text>
+          <View style={styles.headerTopRow}>
+            <Text style={styles.headerSubtitle}>Net Worth ({baseCurrency})</Text>
+            {hasMultiCurrency && (
+              <Text style={styles.fxCaption}>
+                {fxSource === 'fallback' ? 'Approx offline FX' : 'Converted FX'}
+              </Text>
+            )}
+          </View>
           <Text style={styles.headerAmount}>
-            {primaryCurrency}{' '}
-            {totalNetWorth.toLocaleString('en-US', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {baseCurrency} {formatMoney(totalNetWorth)}
           </Text>
         </View>
 
@@ -110,7 +158,7 @@ export default function FeedScreen() {
                     {a.name}
                   </Text>
                   <Text style={styles.accountChipBalance}>
-                    {a.currency} {(a.balance || 0).toFixed(2)}
+                    {a.currency} {formatMoney(a.balance || 0)}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -131,10 +179,18 @@ export default function FeedScreen() {
           </View>
 
           <FlatList
+            ref={magnetic.scrollRef}
+            onLayout={magnetic.onLayout}
+            onContentSizeChange={magnetic.onContentSizeChange}
+            onScrollEndDrag={magnetic.onScrollEndDrag}
+            onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
             data={transactions}
             keyExtractor={(item) => item.id}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: magnetic.spacerHeight },
+            ]}
             renderItem={({ item }) => {
               const isIncome = item.type === 'income';
               const isTransfer = item.type === 'transfer';
@@ -179,7 +235,7 @@ export default function FeedScreen() {
 
                   <View style={styles.txnRight}>
                     <Text style={[styles.txnAmount, { color: amountColor }]}>
-                      {sign} {item.currency} {Number(item.amount).toFixed(2)}
+                      {sign} {item.currency} {formatMoney(Number(item.amount))}
                     </Text>
                     <Text style={styles.txnChevron}>›</Text>
                   </View>
@@ -225,12 +281,22 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 12,
   },
+  headerTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   headerSubtitle: {
     fontSize: 13,
     color: '#6C757D',
     textTransform: 'uppercase',
     fontWeight: '600',
     letterSpacing: 0.5,
+  },
+  fxCaption: {
+    fontSize: 11,
+    color: '#868E96',
+    fontWeight: '500',
   },
   headerAmount: {
     fontSize: 32,
@@ -301,7 +367,6 @@ const styles = StyleSheet.create({
     color: '#007AFF',
   },
   listContent: {
-    paddingBottom: 110,
     gap: 10,
   },
   transactionCard: {

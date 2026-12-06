@@ -400,6 +400,7 @@ Transfers
 | NFR-09 | **Export Stability** | Export schema is versioned and backward-compatible |
 | NFR-10 | **Extensibility** | `finncore` is importable as a standalone Python package |
 | NFR-11 | **Mobile Distribution** | Every rebuild of `apps/mobile` produces an installable Android `.apk` attached to a GitHub Release (never committed to Git) |
+| NFR-12 | **Keyboard-Safe Mobile UI** | Every existing and future mobile screen and modal MUST adjust cleanly for the on-screen keyboard (`softwareKeyboardLayoutMode: "resize"`, `KeyboardAvoidingView` / `KeyboardSheetModal`, `keyboardShouldPersistTaps="handled"`); opening the keyboard MUST never close a modal or obscure the focused input |
 
 ---
 
@@ -459,6 +460,9 @@ Transfers
 - `FR-MOB-02` Every rebuild of the mobile app MUST compile a release Android `.apk` (`finn-<tag>.apk`)
 - `FR-MOB-03` Every built `.apk` MUST be attached to a GitHub Release automatically via `.github/workflows/android-apk-release.yml` (or locally via `scripts/build-release-apk.ps1` / `scripts/build-release-apk.sh` using `gh`)
 - `FR-MOB-04` `.apk` binaries are distributed strictly via GitHub Releases and are excluded from Git version control
+- `FR-MOB-05` All mobile screens and modals (existing and future) MUST dynamically adjust layout for the on-screen keyboard so inputs remain visible and modals never dismiss when the keyboard appears
+- `FR-MOB-06` All scrollable mobile windows allow scrolling one full screen height past the end, with a magnetic sticking point keeping the lowest content element ~0.5 cm (`32dp`) above the bottom boundary or navigation bar
+- `FR-MOB-07` Settings provides a Base Currency selector (defaulting to the first account's currency) used to compute multi-currency Net Worth via cached exchange rates (`open.er-api.com`)
 
 ---
 

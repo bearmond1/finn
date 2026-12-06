@@ -36,6 +36,14 @@ export default function RootLayout() {
             headerBackTitle: 'Back',
           }}
         />
+        <Stack.Screen
+          name="map"
+          options={{
+            headerShown: true,
+            title: 'Spending Map (3 km)',
+            headerBackTitle: 'Back',
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );

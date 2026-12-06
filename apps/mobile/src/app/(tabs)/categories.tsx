@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +12,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 
+import { EmojiPicker } from '@/components/emoji-picker';
+import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import {
   buildCategoryTree,
   CategoryTreeNode,
@@ -23,15 +25,9 @@ import {
   updateCategory,
 } from '@/db/categories';
 import { Category } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 
 type FilterMode = 'all' | 'expense' | 'income';
-
-const ICON_PRESETS = [
-  '🍔', '🛒', '☕', '🍽️', '🚗', '⛽', '🚌', '🚕',
-  '🏠', '🔑', '💡', '🌐', '📱', '🏥', '💊', '🎉',
-  '🛍️', '✈️', '🎬', '🏋️', '📚', '🎁', '💰', '💼',
-  '💻', '📈', '🐾', '📦', '🏷️', '🔧',
-];
 
 const COLOR_PRESETS = [
   '#FF9800', '#4CAF50', '#2196F3', '#03A9F4',
@@ -40,6 +36,8 @@ const COLOR_PRESETS = [
 ];
 
 export default function CategoriesScreen() {
+  const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
+
   const [categories, setCategories] = useState<Category[]>([]);
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
 
@@ -261,8 +259,17 @@ export default function CategoriesScreen() {
           ))}
         </View>
 
-        {/* Category Tree List */}
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        {/* Category Tree List with Magnetic Overscroll */}
+        <ScrollView
+          ref={magnetic.scrollRef}
+          onLayout={magnetic.onLayout}
+          onContentSizeChange={magnetic.onContentSizeChange}
+          onScrollEndDrag={magnetic.onScrollEndDrag}
+          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: magnetic.spacerHeight },
+          ]}>
           {tree.length > 0 ? (
             tree.map(renderTreeNode)
           ) : (
@@ -270,128 +277,108 @@ export default function CategoriesScreen() {
           )}
         </ScrollView>
 
-        {/* Create / Customize Category Modal */}
-        <Modal
+        {/* Keyboard-Safe Create / Customize Category Modal with Full Emoji Picker */}
+        <KeyboardSheetModal
           visible={editorVisible}
-          animationType="slide"
-          transparent
-          onRequestClose={() => setEditorVisible(false)}>
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>
-                {editingCategory ? 'Customize Category' : 'New Category'}
-              </Text>
+          onClose={() => setEditorVisible(false)}
+          maxHeightRatio={0.88}>
+          <Text style={styles.modalTitle}>
+            {editingCategory ? 'Customize Category' : 'New Category'}
+          </Text>
 
-              <ScrollView keyboardShouldPersistTaps="handled">
-                <Text style={styles.fieldLabel}>Name</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Subscriptions, Gym, Side Hustle"
-                  placeholderTextColor="#ADB5BD"
-                  value={name}
-                  onChangeText={setName}
-                />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Text style={styles.fieldLabel}>Name</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. Subscriptions, Gym, Side Hustle"
+              placeholderTextColor="#ADB5BD"
+              value={name}
+              onChangeText={setName}
+            />
 
-                <Text style={styles.fieldLabel}>Parent Category</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.parentRow}>
-                  <TouchableOpacity
-                    style={[styles.parentChip, parentId === null && styles.parentChipActive]}
-                    onPress={() => setParentId(null)}>
-                    <Text
-                      style={[
-                        styles.parentChipText,
-                        parentId === null && styles.parentChipTextActive,
-                      ]}>
-                      None (Root)
-                    </Text>
-                  </TouchableOpacity>
-                  {parentOptions.map((opt) => (
-                    <TouchableOpacity
-                      key={opt.id}
-                      style={[
-                        styles.parentChip,
-                        parentId === opt.id && styles.parentChipActive,
-                      ]}
-                      onPress={() => setParentId(opt.id)}>
-                      <Text
-                        style={[
-                          styles.parentChipText,
-                          parentId === opt.id && styles.parentChipTextActive,
-                        ]}>
-                        {opt.icon || '📦'} {opt.name}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-
-                <Text style={styles.fieldLabel}>Icon</Text>
-                <TextInput
-                  style={[styles.input, styles.iconInput]}
-                  value={icon}
-                  onChangeText={setIcon}
-                  placeholder="Emoji"
-                  maxLength={4}
-                />
-                <View style={styles.iconGrid}>
-                  {ICON_PRESETS.map((em) => (
-                    <TouchableOpacity
-                      key={em}
-                      style={[styles.iconCell, icon === em && styles.iconCellActive]}
-                      onPress={() => setIcon(em)}>
-                      <Text style={styles.iconCellText}>{em}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <Text style={styles.fieldLabel}>Color</Text>
-                <View style={styles.colorRow}>
-                  {COLOR_PRESETS.map((c) => (
-                    <TouchableOpacity
-                      key={c}
-                      style={[
-                        styles.colorSwatch,
-                        { backgroundColor: c },
-                        color === c && styles.colorSwatchActive,
-                      ]}
-                      onPress={() => setColor(c)}
-                    />
-                  ))}
-                </View>
-
-                <View style={styles.modalActions}>
-                  <TouchableOpacity
-                    style={styles.cancelBtn}
-                    onPress={() => setEditorVisible(false)}>
-                    <Text style={styles.cancelBtnText}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-                    <Text style={styles.saveBtnText}>
-                      {editingCategory ? 'Save Changes' : 'Add Category'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {editingCategory && (
-                  <TouchableOpacity
+            <Text style={styles.fieldLabel}>Parent Category</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.parentRow}>
+              <TouchableOpacity
+                style={[styles.parentChip, parentId === null && styles.parentChipActive]}
+                onPress={() => setParentId(null)}>
+                <Text
+                  style={[
+                    styles.parentChipText,
+                    parentId === null && styles.parentChipTextActive,
+                  ]}>
+                  None (Root)
+                </Text>
+              </TouchableOpacity>
+              {parentOptions.map((opt) => (
+                <TouchableOpacity
+                  key={opt.id}
+                  style={[
+                    styles.parentChip,
+                    parentId === opt.id && styles.parentChipActive,
+                  ]}
+                  onPress={() => setParentId(opt.id)}>
+                  <Text
                     style={[
-                      styles.deleteBtn,
-                      isProtectedCategory(editingCategory) && styles.deleteBtnDisabled,
-                    ]}
-                    onPress={() => handleDelete(editingCategory)}>
-                    <Text style={styles.deleteBtnText}>
-                      {isProtectedCategory(editingCategory)
-                        ? 'Default fallback (cannot delete)'
-                        : 'Delete Category'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </ScrollView>
+                      styles.parentChipText,
+                      parentId === opt.id && styles.parentChipTextActive,
+                    ]}>
+                    {opt.icon || '📦'} {opt.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            <Text style={styles.fieldLabel}>Emoji Icon</Text>
+            <EmojiPicker value={icon} onChange={setIcon} />
+
+            <Text style={styles.fieldLabel}>Color</Text>
+            <View style={styles.colorRow}>
+              {COLOR_PRESETS.map((c) => (
+                <TouchableOpacity
+                  key={c}
+                  style={[
+                    styles.colorSwatch,
+                    { backgroundColor: c },
+                    color === c && styles.colorSwatchActive,
+                  ]}
+                  onPress={() => setColor(c)}
+                />
+              ))}
             </View>
-          </View>
-        </Modal>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setEditorVisible(false)}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
+                <Text style={styles.saveBtnText}>
+                  {editingCategory ? 'Save Changes' : 'Add Category'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {editingCategory && (
+              <TouchableOpacity
+                style={[
+                  styles.deleteBtn,
+                  isProtectedCategory(editingCategory) && styles.deleteBtnDisabled,
+                ]}
+                onPress={() => handleDelete(editingCategory)}>
+                <Text style={styles.deleteBtnText}>
+                  {isProtectedCategory(editingCategory)
+                    ? 'Default fallback (cannot delete)'
+                    : 'Delete Category'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </ScrollView>
+        </KeyboardSheetModal>
       </View>
     </SafeAreaView>
   );
@@ -454,7 +441,6 @@ const styles = StyleSheet.create({
     color: '#212529',
   },
   scrollContent: {
-    paddingBottom: 110,
     gap: 8,
   },
   catCard: {
@@ -540,23 +526,11 @@ const styles = StyleSheet.create({
     color: '#868E96',
     marginTop: 40,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    maxHeight: '88%',
-  },
   modalTitle: {
     fontSize: 20,
     fontWeight: '700',
     color: '#212529',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   fieldLabel: {
     fontSize: 12,
@@ -574,12 +548,6 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 15,
     color: '#212529',
-  },
-  iconInput: {
-    width: 80,
-    textAlign: 'center',
-    fontSize: 20,
-    marginBottom: 10,
   },
   parentRow: {
     gap: 8,
@@ -606,28 +574,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '600',
   },
-  iconGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  iconCell: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#F8F9FA',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E9ECEF',
-  },
-  iconCellActive: {
-    borderColor: '#007AFF',
-    backgroundColor: '#E7F1FF',
-  },
-  iconCellText: {
-    fontSize: 20,
-  },
   colorRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -645,7 +591,7 @@ const styles = StyleSheet.create({
   modalActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 22,
+    marginTop: 20,
   },
   cancelBtn: {
     flex: 1,

@@ -1,0 +1,124 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Dimensions,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScaledSize,
+  StyleProp,
+  StyleSheet,
+  View,
+  ViewStyle,
+} from 'react-native';
+
+interface KeyboardSheetModalProps {
+  visible: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  sheetStyle?: StyleProp<ViewStyle>;
+  maxHeightRatio?: number;
+}
+
+/**
+ * Keyboard-safe bottom-sheet Modal required for all existing and future mobile modals.
+ * Adjusts height and bottom offset cleanly for the soft keyboard on both Android & iOS
+ * without dismissing the modal or obscuring focused inputs.
+ */
+export function KeyboardSheetModal({
+  visible,
+  onClose,
+  children,
+  sheetStyle,
+  maxHeightRatio = 0.88,
+}: KeyboardSheetModalProps) {
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [windowHeight, setWindowHeight] = useState(Dimensions.get('window').height);
+
+  useEffect(() => {
+    const dimSub = Dimensions.addEventListener('change', ({ window }: { window: ScaledSize }) => {
+      setWindowHeight(window.height);
+    });
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      dimSub.remove();
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+    }
+  }, [visible]);
+
+  const availableHeight = Math.max(
+    260,
+    Math.min(
+      Math.round(windowHeight * maxHeightRatio),
+      Math.round(windowHeight - (Platform.OS === 'android' ? keyboardHeight : 0) - 40)
+    )
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      statusBarTranslucent={false}
+      onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={[
+          styles.overlay,
+          Platform.OS === 'android' && keyboardHeight > 0
+            ? { paddingBottom: keyboardHeight }
+            : null,
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => {
+            if (keyboardHeight > 0) {
+              Keyboard.dismiss();
+            } else {
+              onClose();
+            }
+          }}
+        />
+        <View style={[styles.sheet, { maxHeight: availableHeight }, sheetStyle]}>
+          {children}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    flex: 1,
+  },
+  sheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 20,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+  },
+});

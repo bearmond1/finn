@@ -1,8 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
-  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,8 +13,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
+import { CurrencyPickerModal } from '@/components/currency-picker-modal';
+import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { CURRENCY_BY_CODE, deduceSuggestedCurrencies } from '@/constants/currencies';
 import { createAccount, listAccounts } from '@/db/repo';
 import { Account, AccountType } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { useLocationSnapshot } from '@/services/location';
+import { formatMoney } from '@/utils/format';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
   { type: 'checking', label: 'Checking', icon: '💳' },
@@ -25,8 +31,12 @@ const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
 ];
 
 export default function AccountsScreen() {
+  const loc = useLocationSnapshot();
+  const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
+
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
+  const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
 
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('checking');
@@ -49,6 +59,24 @@ export default function AccountsScreen() {
     }, [loadAccounts])
   );
 
+  const existingCurrencies = useMemo(
+    () => accounts.map((a) => a.currency),
+    [accounts]
+  );
+
+  const openNewAccountModal = () => {
+    const suggested = deduceSuggestedCurrencies({
+      existingCurrencies,
+      isoCountryCode: loc.isoCountryCode,
+    });
+    setCurrency(suggested[0]?.currency.code || 'USD');
+    setName('');
+    setType('checking');
+    setInitialBalanceStr('0');
+    setNote('');
+    setModalVisible(true);
+  };
+
   const handleCreate = () => {
     if (!name.trim()) {
       Alert.alert('Validation Error', 'Account name is required.');
@@ -56,11 +84,11 @@ export default function AccountsScreen() {
     }
     const curr = currency.trim().toUpperCase();
     if (curr.length !== 3) {
-      Alert.alert('Validation Error', 'Currency must be a 3-letter code (e.g. USD, EUR).');
+      Alert.alert('Validation Error', 'Choose a valid currency.');
       return;
     }
     const initialBal = parseFloat(initialBalanceStr.replace(',', '.'));
-    if (isNaN(initialBal)) {
+    if (!Number.isFinite(initialBal)) {
       Alert.alert('Validation Error', 'Invalid initial balance.');
       return;
     }
@@ -77,10 +105,6 @@ export default function AccountsScreen() {
         note: note.trim() || undefined,
       });
 
-      setName('');
-      setCurrency('USD');
-      setInitialBalanceStr('0');
-      setNote('');
       setModalVisible(false);
       loadAccounts();
     } catch (e: any) {
@@ -88,22 +112,32 @@ export default function AccountsScreen() {
     }
   };
 
+  const selectedCurrencyInfo = CURRENCY_BY_CODE[currency];
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.title}>Accounts</Text>
-          <TouchableOpacity style={styles.addBtn} onPress={() => setModalVisible(true)}>
+          <TouchableOpacity style={styles.addBtn} onPress={openNewAccountModal}>
             <Text style={styles.addBtnText}>+ Add Account</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Account List */}
+        {/* Account List (no initial balance shown here) */}
         <FlatList
+          ref={magnetic.scrollRef}
+          onLayout={magnetic.onLayout}
+          onContentSizeChange={magnetic.onContentSizeChange}
+          onScrollEndDrag={magnetic.onScrollEndDrag}
+          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
           data={accounts}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: magnetic.spacerHeight },
+          ]}
           renderItem={({ item }) => (
             <TouchableOpacity
               activeOpacity={0.7}
@@ -136,110 +170,113 @@ export default function AccountsScreen() {
               </View>
 
               <View style={styles.cardRightWrap}>
-                <View style={styles.cardRight}>
-                  <Text style={styles.balanceText}>
-                    {item.currency} {(item.balance || 0).toFixed(2)}
-                  </Text>
-                  <Text style={styles.initialText}>
-                    Init: {Number(item.initial_balance).toFixed(2)}
-                  </Text>
-                </View>
+                <Text style={styles.balanceText}>
+                  {item.currency} {formatMoney(item.balance || 0)}
+                </Text>
                 <Text style={styles.chevron}>›</Text>
               </View>
             </TouchableOpacity>
           )}
         />
 
-        {/* Create Account Modal */}
-        <Modal
+        {/* Keyboard-Safe Create Account Modal */}
+        <KeyboardSheetModal
           visible={modalVisible}
-          animationType="slide"
-          transparent
-          onRequestClose={() => setModalVisible(false)}>
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>New Account</Text>
+          onClose={() => setModalVisible(false)}
+          maxHeightRatio={0.86}>
+          <Text style={styles.modalTitle}>New Account</Text>
 
-              <ScrollView keyboardShouldPersistTaps="handled">
-                <Text style={styles.fieldLabel}>Account Name</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Chase Sapphire, Cash, Revolut"
-                  placeholderTextColor="#ADB5BD"
-                  value={name}
-                  onChangeText={setName}
-                />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Text style={styles.fieldLabel}>Account Name</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. Chase Sapphire, Cash, Revolut"
+              placeholderTextColor="#ADB5BD"
+              value={name}
+              onChangeText={setName}
+            />
 
-                <Text style={styles.fieldLabel}>Account Type</Text>
-                <View style={styles.typeRow}>
-                  {ACCOUNT_TYPES.map((t) => (
-                    <TouchableOpacity
-                      key={t.type}
-                      style={[styles.typeChip, type === t.type && styles.typeChipActive]}
-                      onPress={() => setType(t.type)}>
-                      <Text style={styles.typeChipIcon}>{t.icon}</Text>
-                      <Text
-                        style={[
-                          styles.typeChipText,
-                          type === t.type && styles.typeChipTextActive,
-                        ]}>
-                        {t.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <View style={styles.twoColumn}>
-                  <View style={styles.col}>
-                    <Text style={styles.fieldLabel}>Currency</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="USD"
-                      placeholderTextColor="#ADB5BD"
-                      value={currency}
-                      onChangeText={(v) => setCurrency(v.toUpperCase())}
-                      maxLength={3}
-                      autoCapitalize="characters"
-                    />
-                  </View>
-
-                  <View style={styles.col}>
-                    <Text style={styles.fieldLabel}>Initial Balance</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="0.00"
-                      placeholderTextColor="#ADB5BD"
-                      value={initialBalanceStr}
-                      onChangeText={setInitialBalanceStr}
-                      keyboardType="decimal-pad"
-                    />
-                  </View>
-                </View>
-
-                <Text style={styles.fieldLabel}>Note (Optional)</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Emergency fund, travel budget"
-                  placeholderTextColor="#ADB5BD"
-                  value={note}
-                  onChangeText={setNote}
-                />
-
-                <View style={styles.modalActions}>
-                  <TouchableOpacity
-                    style={styles.cancelBtn}
-                    onPress={() => setModalVisible(false)}>
-                    <Text style={styles.cancelBtnText}>Cancel</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity style={styles.createBtn} onPress={handleCreate}>
-                    <Text style={styles.createBtnText}>Create Account</Text>
-                  </TouchableOpacity>
-                </View>
-              </ScrollView>
+            <Text style={styles.fieldLabel}>Account Type</Text>
+            <View style={styles.typeRow}>
+              {ACCOUNT_TYPES.map((t) => (
+                <TouchableOpacity
+                  key={t.type}
+                  style={[styles.typeChip, type === t.type && styles.typeChipActive]}
+                  onPress={() => setType(t.type)}>
+                  <Text style={styles.typeChipIcon}>{t.icon}</Text>
+                  <Text
+                    style={[
+                      styles.typeChipText,
+                      type === t.type && styles.typeChipTextActive,
+                    ]}>
+                    {t.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
-          </View>
-        </Modal>
+
+            <View style={styles.twoColumn}>
+              <View style={styles.col}>
+                <Text style={styles.fieldLabel}>Currency</Text>
+                <TouchableOpacity
+                  style={styles.currencySelector}
+                  onPress={() => setCurrencyPickerVisible(true)}>
+                  <View style={styles.currencySelectorLeft}>
+                    <Text style={styles.currencySelectorCode}>{currency}</Text>
+                    <Text style={styles.currencySelectorName} numberOfLines={1}>
+                      {selectedCurrencyInfo ? selectedCurrencyInfo.name : 'Select'}
+                    </Text>
+                  </View>
+                  <Text style={styles.currencySelectorArrow}>▾</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.col}>
+                <Text style={styles.fieldLabel}>Initial Balance</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="0.00"
+                  placeholderTextColor="#ADB5BD"
+                  value={initialBalanceStr}
+                  onChangeText={setInitialBalanceStr}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            </View>
+
+            <Text style={styles.fieldLabel}>Note (Optional)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. Emergency fund, travel budget"
+              placeholderTextColor="#ADB5BD"
+              value={note}
+              onChangeText={setNote}
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setModalVisible(false)}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.createBtn} onPress={handleCreate}>
+                <Text style={styles.createBtnText}>Create Account</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </KeyboardSheetModal>
+
+        {/* Currency List Picker with Deduced Suggestions + A–Z Shortcut Rail */}
+        <CurrencyPickerModal
+          visible={currencyPickerVisible}
+          selectedCurrency={currency}
+          existingCurrencies={existingCurrencies}
+          isoCountryCode={loc.isoCountryCode}
+          title="Account Currency"
+          onSelect={(code) => setCurrency(code)}
+          onClose={() => setCurrencyPickerVisible(false)}
+        />
       </View>
     </SafeAreaView>
   );
@@ -278,7 +315,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   listContent: {
-    paddingBottom: 100,
     gap: 12,
   },
   accountCard: {
@@ -357,41 +393,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  cardRight: {
-    alignItems: 'flex-end',
-  },
   balanceText: {
     fontSize: 17,
     fontWeight: '700',
     color: '#212529',
-  },
-  initialText: {
-    fontSize: 11,
-    color: '#868E96',
-    marginTop: 2,
   },
   chevron: {
     fontSize: 22,
     color: '#CED4DA',
     fontWeight: '600',
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    maxHeight: '85%',
-  },
   modalTitle: {
     fontSize: 20,
     fontWeight: '700',
     color: '#212529',
-    marginBottom: 16,
+    marginBottom: 12,
   },
   fieldLabel: {
     fontSize: 13,
@@ -408,6 +424,35 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 15,
     color: '#212529',
+  },
+  currencySelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#DEE2E6',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    minHeight: 46,
+  },
+  currencySelectorLeft: {
+    flex: 1,
+    marginRight: 6,
+  },
+  currencySelectorCode: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  currencySelectorName: {
+    fontSize: 11,
+    color: '#6C757D',
+  },
+  currencySelectorArrow: {
+    fontSize: 14,
+    color: '#6C757D',
   },
   typeRow: {
     flexDirection: 'row',
@@ -451,8 +496,8 @@ const styles = StyleSheet.create({
   modalActions: {
     flexDirection: 'row',
     gap: 12,
-    marginTop: 24,
-    marginBottom: 16,
+    marginTop: 22,
+    marginBottom: 8,
   },
   cancelBtn: {
     flex: 1,

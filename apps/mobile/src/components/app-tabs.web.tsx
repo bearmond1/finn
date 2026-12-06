@@ -31,7 +31,7 @@ export default function AppTabs() {
             <TabButton>Categories</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
-            <TabButton>Sync</TabButton>
+            <TabButton>Settings</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>

@@ -2,7 +2,6 @@ import React, { useCallback, useState } from 'react';
 import {
   Alert,
   FlatList,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,8 +12,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
+import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { getAccount, listTransactions, updateAccount } from '@/db/repo';
 import { Account, AccountType, Transaction } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { formatMoney } from '@/utils/format';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
   { type: 'checking', label: 'Checking', icon: '💳' },
@@ -26,6 +28,8 @@ const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
 
 export default function AccountDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const magnetic = useMagneticScroll();
+
   const [account, setAccount] = useState<Account | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
@@ -120,9 +124,17 @@ export default function AccountDetailScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <FlatList
+        ref={magnetic.scrollRef}
+        onLayout={magnetic.onLayout}
+        onContentSizeChange={magnetic.onContentSizeChange}
+        onScrollEndDrag={magnetic.onScrollEndDrag}
+        onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
         data={transactions}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: magnetic.spacerHeight },
+        ]}
         ListHeaderComponent={
           <View style={styles.headerWrap}>
             {/* Summary Card */}
@@ -148,16 +160,12 @@ export default function AccountDetailScreen() {
 
               <Text style={styles.balanceLabel}>Current Balance</Text>
               <Text style={styles.balanceValue}>
-                {account.currency}{' '}
-                {(account.balance || 0).toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {account.currency} {formatMoney(account.balance || 0)}
               </Text>
 
               <View style={styles.metaStrip}>
                 <Text style={styles.metaItem}>
-                  Initial: {account.currency} {Number(account.initial_balance).toFixed(2)}
+                  Initial: {account.currency} {formatMoney(Number(account.initial_balance))}
                 </Text>
                 <Text style={styles.metaItem}>
                   Created: {account.created_at.slice(0, 10)}
@@ -203,7 +211,7 @@ export default function AccountDetailScreen() {
           const isIncome = item.type === 'income';
           const isTransfer = item.type === 'transfer';
           const isTransferIn = isTransfer && item.to_account_id === account.id;
-          const sign = isIncome || isTransferIn ? '+' : isTransfer ? '-' : '-';
+          const sign = isIncome || isTransferIn ? '+' : '-';
           const amountColor =
             isIncome || isTransferIn ? '#2E7D32' : isTransfer ? '#1565C0' : '#D32F2F';
 
@@ -236,7 +244,7 @@ export default function AccountDetailScreen() {
 
               <View style={styles.txnRight}>
                 <Text style={[styles.txnAmount, { color: amountColor }]}>
-                  {sign} {item.currency} {Number(item.amount).toFixed(2)}
+                  {sign} {item.currency} {formatMoney(Number(item.amount))}
                 </Text>
                 <Text style={styles.chevron}>›</Text>
               </View>
@@ -250,92 +258,86 @@ export default function AccountDetailScreen() {
         }
       />
 
-      {/* Edit Account Modal */}
-      <Modal
+      {/* Keyboard-Safe Edit Account Modal */}
+      <KeyboardSheetModal
         visible={editVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setEditVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Edit Account</Text>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.fieldLabel}>Account Name</Text>
-              <TextInput
-                style={styles.input}
-                value={name}
-                onChangeText={setName}
-                placeholder="Account name"
-                placeholderTextColor="#ADB5BD"
-              />
+        onClose={() => setEditVisible(false)}
+        maxHeightRatio={0.86}>
+        <Text style={styles.modalTitle}>Edit Account</Text>
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Text style={styles.fieldLabel}>Account Name</Text>
+          <TextInput
+            style={styles.input}
+            value={name}
+            onChangeText={setName}
+            placeholder="Account name"
+            placeholderTextColor="#ADB5BD"
+          />
 
-              <Text style={styles.fieldLabel}>Account Type</Text>
-              <View style={styles.typeRow}>
-                {ACCOUNT_TYPES.map((t) => (
-                  <TouchableOpacity
-                    key={t.type}
-                    style={[styles.typeChip, type === t.type && styles.typeChipActive]}
-                    onPress={() => {
-                      setType(t.type);
-                      setIcon(t.icon);
-                    }}>
-                    <Text style={styles.typeChipIcon}>{t.icon}</Text>
-                    <Text
-                      style={[
-                        styles.typeChipText,
-                        type === t.type && styles.typeChipTextActive,
-                      ]}>
-                      {t.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={styles.fieldLabel}>Initial Balance ({account.currency})</Text>
-              <TextInput
-                style={styles.input}
-                value={initialBalanceStr}
-                onChangeText={setInitialBalanceStr}
-                keyboardType="numbers-and-punctuation"
-                placeholder="0.00"
-                placeholderTextColor="#ADB5BD"
-              />
-
-              <Text style={styles.fieldLabel}>Icon</Text>
-              <TextInput
-                style={[styles.input, styles.iconInput]}
-                value={icon}
-                onChangeText={setIcon}
-                maxLength={4}
-              />
-
-              <Text style={styles.fieldLabel}>Note</Text>
-              <TextInput
-                style={styles.input}
-                value={note}
-                onChangeText={setNote}
-                placeholder="Optional note"
-                placeholderTextColor="#ADB5BD"
-              />
-
-              <Text style={styles.currencyHint}>
-                Currency ({account.currency}) is fixed per account to preserve transaction history.
-              </Text>
-
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={() => setEditVisible(false)}>
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.saveBtn} onPress={handleSaveEdit}>
-                  <Text style={styles.saveBtnText}>Save</Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
+          <Text style={styles.fieldLabel}>Account Type</Text>
+          <View style={styles.typeRow}>
+            {ACCOUNT_TYPES.map((t) => (
+              <TouchableOpacity
+                key={t.type}
+                style={[styles.typeChip, type === t.type && styles.typeChipActive]}
+                onPress={() => {
+                  setType(t.type);
+                  setIcon(t.icon);
+                }}>
+                <Text style={styles.typeChipIcon}>{t.icon}</Text>
+                <Text
+                  style={[
+                    styles.typeChipText,
+                    type === t.type && styles.typeChipTextActive,
+                  ]}>
+                  {t.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
-        </View>
-      </Modal>
+
+          <Text style={styles.fieldLabel}>Initial Balance ({account.currency})</Text>
+          <TextInput
+            style={styles.input}
+            value={initialBalanceStr}
+            onChangeText={setInitialBalanceStr}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            placeholderTextColor="#ADB5BD"
+          />
+
+          <Text style={styles.fieldLabel}>Icon</Text>
+          <TextInput
+            style={[styles.input, styles.iconInput]}
+            value={icon}
+            onChangeText={setIcon}
+          />
+
+          <Text style={styles.fieldLabel}>Note</Text>
+          <TextInput
+            style={styles.input}
+            value={note}
+            onChangeText={setNote}
+            placeholder="Optional note"
+            placeholderTextColor="#ADB5BD"
+          />
+
+          <Text style={styles.currencyHint}>
+            Currency ({account.currency}) is fixed per account to preserve transaction history.
+          </Text>
+
+          <View style={styles.modalActions}>
+            <TouchableOpacity
+              style={styles.cancelBtn}
+              onPress={() => setEditVisible(false)}>
+              <Text style={styles.cancelBtnText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.saveBtn} onPress={handleSaveEdit}>
+              <Text style={styles.saveBtnText}>Save</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardSheetModal>
     </SafeAreaView>
   );
 }
@@ -356,7 +358,6 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 20,
-    paddingBottom: 40,
     gap: 10,
   },
   headerWrap: {
@@ -546,23 +547,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#868E96',
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    maxHeight: '85%',
-  },
   modalTitle: {
     fontSize: 20,
     fontWeight: '700',
     color: '#212529',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   fieldLabel: {
     fontSize: 12,

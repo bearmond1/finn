@@ -383,10 +383,76 @@ export function createTransaction(data: {
 export interface LocationGuess {
   accountId: string | null;
   accountName: string | null;
+  type: TransactionType | null;
   categoryId: string | null;
   categoryName: string | null;
   matchCount: number;
   radiusMeters: number;
+}
+
+export interface AccountGuess {
+  type: TransactionType | null;
+  categoryId: string | null;
+  matchCount: number;
+}
+
+export interface AmountGuess {
+  type: TransactionType | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  matchCount: number;
+}
+
+export interface SpendingPlacePin {
+  id: string;
+  latitude: number;
+  longitude: number;
+  label: string;
+  totalByCurrency: Record<string, number>;
+  transactionCount: number;
+  transactions: Array<{
+    id: string;
+    amount: number;
+    currency: string;
+    payee: string | null;
+    category_name: string | null;
+    category_icon: string | null;
+    date: string;
+  }>;
+}
+
+// ---------------------------------------------------------------------------
+// Base Currency Setting
+// ---------------------------------------------------------------------------
+
+export function getFirstAccountCurrency(): string | null {
+  const db = getDatabase();
+  const row = db.getFirstSync<{ currency: string }>(
+    'SELECT currency FROM accounts ORDER BY created_at ASC LIMIT 1;'
+  );
+  return row?.currency ? row.currency.toUpperCase() : null;
+}
+
+export function getSavedBaseCurrency(): string | null {
+  const db = getDatabase();
+  const row = db.getFirstSync<{ value: string }>(
+    "SELECT value FROM sync_meta WHERE key = 'base_currency';"
+  );
+  return row?.value ? row.value.toUpperCase() : null;
+}
+
+export function getBaseCurrency(): string {
+  return getSavedBaseCurrency() || getFirstAccountCurrency() || 'USD';
+}
+
+export function setBaseCurrency(currency: string): string {
+  const db = getDatabase();
+  const code = currency.trim().toUpperCase();
+  db.runSync(
+    "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('base_currency', ?);",
+    [code]
+  );
+  return code;
 }
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -431,11 +497,9 @@ function pickTypicalId(
 export function guessDefaultsFromLocation(
   latitude: number,
   longitude: number,
-  radiusMeters = 20,
-  txnType: TransactionType = 'expense'
+  radiusMeters = 20
 ): LocationGuess {
   const db = getDatabase();
-  // Fast bounding-box prefilter (~0.0004 deg is ~44m at equator, safely covers 20m radius)
   const latDelta = Math.max(radiusMeters / 111000, 0.0003);
   const cosLat = Math.max(Math.cos((latitude * Math.PI) / 180), 0.1);
   const lonDelta = latDelta / cosLat;
@@ -471,6 +535,7 @@ export function guessDefaultsFromLocation(
     return {
       accountId: null,
       accountName: null,
+      type: null,
       categoryId: null,
       categoryName: null,
       matchCount: 0,
@@ -486,8 +551,13 @@ export function guessDefaultsFromLocation(
     ? nearby.find((r) => String(r.account_id) === guessedAccountId)
     : null;
 
+  const typeItems = nearby
+    .filter((r) => r.type === 'expense' || r.type === 'income')
+    .map((r) => ({ id: String(r.type), timestamp: Number(r.timestamp_unix || 0) }));
+  const guessedType = (pickTypicalId(typeItems) as TransactionType | null) || 'expense';
+
   const categoryItems = nearby
-    .filter((r) => r.category_id && !r.category_archived && r.type === txnType)
+    .filter((r) => r.category_id && !r.category_archived && r.type === guessedType)
     .map((r) => ({ id: String(r.category_id), timestamp: Number(r.timestamp_unix || 0) }));
   const guessedCategoryId = pickTypicalId(categoryItems);
   const categoryMatch = guessedCategoryId
@@ -497,11 +567,187 @@ export function guessDefaultsFromLocation(
   return {
     accountId: guessedAccountId,
     accountName: accountMatch?.account_name || null,
+    type: guessedType,
     categoryId: guessedCategoryId,
     categoryName: categoryMatch?.category_name || null,
     matchCount: nearby.length,
     radiusMeters,
   };
+}
+
+export function guessFromAccount(accountId: string): AccountGuess {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(
+    `SELECT
+       t.type,
+       t.category_id,
+       t.timestamp_unix,
+       c.archived as category_archived
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+       AND t.account_id = ?
+       AND t.type IN ('expense', 'income');`,
+    [accountId]
+  );
+
+  if (rows.length === 0) {
+    return { type: null, categoryId: null, matchCount: 0 };
+  }
+
+  const typeItems = rows.map((r) => ({
+    id: String(r.type),
+    timestamp: Number(r.timestamp_unix || 0),
+  }));
+  const guessedType = pickTypicalId(typeItems) as TransactionType | null;
+
+  const categoryItems = rows
+    .filter((r) => r.category_id && !r.category_archived && (!guessedType || r.type === guessedType))
+    .map((r) => ({ id: String(r.category_id), timestamp: Number(r.timestamp_unix || 0) }));
+  const guessedCategoryId = pickTypicalId(categoryItems);
+
+  return {
+    type: guessedType,
+    categoryId: guessedCategoryId,
+    matchCount: rows.length,
+  };
+}
+
+export function guessCategoryByAmount(
+  accountId: string,
+  amount: number,
+  preferredType?: TransactionType
+): AmountGuess {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(
+    `SELECT
+       t.type,
+       t.category_id,
+       t.timestamp_unix,
+       c.name as category_name,
+       c.archived as category_archived
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+       AND t.account_id = ?
+       AND t.type IN ('expense', 'income')
+       AND ABS(t.amount - ?) < 0.005
+       AND t.category_id IS NOT NULL
+       AND (c.archived IS NULL OR c.archived = 0);`,
+    [accountId, amount]
+  );
+
+  if (rows.length === 0) {
+    return { type: null, categoryId: null, categoryName: null, matchCount: 0 };
+  }
+
+  const typeFiltered = preferredType
+    ? rows.filter((r) => r.type === preferredType)
+    : rows;
+  const pool = typeFiltered.length > 0 ? typeFiltered : rows;
+
+  const typeItems = pool.map((r) => ({
+    id: String(r.type),
+    timestamp: Number(r.timestamp_unix || 0),
+  }));
+  const guessedType = pickTypicalId(typeItems) as TransactionType | null;
+
+  const categoryItems = pool
+    .filter((r) => !guessedType || r.type === guessedType)
+    .map((r) => ({ id: String(r.category_id), timestamp: Number(r.timestamp_unix || 0) }));
+  const guessedCategoryId = pickTypicalId(categoryItems);
+  const match = guessedCategoryId
+    ? pool.find((r) => String(r.category_id) === guessedCategoryId)
+    : null;
+
+  return {
+    type: guessedType,
+    categoryId: guessedCategoryId,
+    categoryName: match?.category_name || null,
+    matchCount: pool.length,
+  };
+}
+
+export function listSpendingPlacesNear(
+  latitude: number,
+  longitude: number,
+  radiusMeters = 3000
+): SpendingPlacePin[] {
+  const db = getDatabase();
+  const latDelta = radiusMeters / 111000 + 0.002;
+  const cosLat = Math.max(Math.cos((latitude * Math.PI) / 180), 0.1);
+  const lonDelta = latDelta / cosLat;
+
+  const rows = db.getAllSync<any>(
+    `SELECT
+       t.id,
+       t.amount,
+       t.currency,
+       t.payee,
+       t.location_name,
+       t.latitude,
+       t.longitude,
+       t.date,
+       t.timestamp_unix,
+       c.name as category_name,
+       c.icon as category_icon
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+       AND t.type = 'expense'
+       AND t.latitude IS NOT NULL
+       AND t.longitude IS NOT NULL
+       AND t.latitude BETWEEN ? AND ?
+       AND t.longitude BETWEEN ? AND ?
+     ORDER BY t.timestamp_unix DESC;`,
+    [latitude - latDelta, latitude + latDelta, longitude - lonDelta, longitude + lonDelta]
+  );
+
+  const withinRadius = rows.filter(
+    (r) => haversineMeters(latitude, longitude, Number(r.latitude), Number(r.longitude)) <= radiusMeters
+  );
+
+  // Cluster transactions within ~25 meters into place pins
+  const CLUSTER_METERS = 25;
+  const pins: SpendingPlacePin[] = [];
+
+  for (const row of withinRadius) {
+    const lat = Number(row.latitude);
+    const lon = Number(row.longitude);
+    const amount = Number(row.amount);
+    const curr = String(row.currency).toUpperCase();
+
+    let cluster = pins.find(
+      (p) => haversineMeters(p.latitude, p.longitude, lat, lon) <= CLUSTER_METERS
+    );
+
+    if (!cluster) {
+      cluster = {
+        id: String(row.id),
+        latitude: lat,
+        longitude: lon,
+        label: row.location_name || row.payee || row.category_name || 'Spending spot',
+        totalByCurrency: {},
+        transactionCount: 0,
+        transactions: [],
+      };
+      pins.push(cluster);
+    }
+
+    cluster.totalByCurrency[curr] = (cluster.totalByCurrency[curr] || 0) + amount;
+    cluster.transactionCount += 1;
+    cluster.transactions.push({
+      id: String(row.id),
+      amount,
+      currency: curr,
+      payee: row.payee || null,
+      category_name: row.category_name || null,
+      category_icon: row.category_icon || null,
+      date: String(row.date),
+    });
+  }
+
+  return pins;
 }
 
 export function updateTransaction(

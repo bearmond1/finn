@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +15,7 @@ import {
   filterCategoriesByType,
 } from '@/db/categories';
 import { Category, TransactionType } from '@/db/types';
+import { KeyboardSheetModal } from './keyboard-sheet-modal';
 
 interface CategoryTreeModalProps {
   visible: boolean;
@@ -122,10 +122,8 @@ export function CategoryTreeModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
+    <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.82}>
+      <View style={styles.header}>
             <Text style={styles.title}>Choose Category</Text>
             <View style={styles.headerActions}>
               {onManage && (
@@ -186,9 +184,7 @@ export function CategoryTreeModal({
               tree.map(renderNode)
             )}
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </KeyboardSheetModal>
   );
 }
 

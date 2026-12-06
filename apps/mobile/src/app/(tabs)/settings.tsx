@@ -1,53 +1,113 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
   StyleSheet,
-  View,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
-  Alert,
-  ActivityIndicator,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 
+import { CurrencyPickerModal } from '@/components/currency-picker-modal';
+import { CURRENCY_BY_CODE } from '@/constants/currencies';
+import {
+  getBaseCurrency,
+  getSavedBaseCurrency,
+  listAccounts,
+  setBaseCurrency,
+} from '@/db/repo';
+import { SyncMeta } from '@/db/types';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import {
+  getCachedOrFallbackRates,
+  getExchangeRates,
+} from '@/services/exchange-rates';
+import { useLocationSnapshot } from '@/services/location';
 import {
   getSyncMeta,
-  saveSyncMeta,
   loginUser,
-  registerUser,
   logoutUser,
+  registerUser,
   runSync,
+  saveSyncMeta,
   SyncResult,
 } from '@/services/sync';
-import { SyncMeta } from '@/db/types';
 
 export default function SettingsScreen() {
+  const loc = useLocationSnapshot();
+  const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
+
   const [meta, setMeta] = useState<SyncMeta | null>(null);
   const [serverUrl, setServerUrl] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
+  const [baseCurrency, setBaseCurrencyState] = useState('USD');
+  const [isCustomBase, setIsCustomBase] = useState(false);
+  const [existingCurrencies, setExistingCurrencies] = useState<string[]>([]);
+  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+  const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
+  const [fxRefreshing, setFxRefreshing] = useState(false);
+
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [hasConflict, setHasConflict] = useState(false);
 
-  useEffect(() => {
-    loadMeta();
-  }, []);
-
-  const loadMeta = () => {
+  const loadAll = useCallback(() => {
     const m = getSyncMeta();
     setMeta(m);
     setServerUrl(m.server_url);
+
+    const accs = listAccounts(true);
+    setExistingCurrencies(accs.map((a) => a.currency));
+
+    const currentBase = getBaseCurrency();
+    setBaseCurrencyState(currentBase);
+    setIsCustomBase(Boolean(getSavedBaseCurrency()));
+
+    const cached = getCachedOrFallbackRates(currentBase);
+    setFxUpdatedAt(cached.updatedAt);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAll();
+    }, [loadAll])
+  );
+
+  const handleSelectBaseCurrency = async (code: string) => {
+    const saved = setBaseCurrency(code);
+    setBaseCurrencyState(saved);
+    setIsCustomBase(true);
+    setFxRefreshing(true);
+    const res = await getExchangeRates(saved, true);
+    setFxUpdatedAt(res.updatedAt);
+    setFxRefreshing(false);
+  };
+
+  const handleRefreshFx = async () => {
+    setFxRefreshing(true);
+    const res = await getExchangeRates(baseCurrency, true);
+    setFxUpdatedAt(res.updatedAt);
+    setFxRefreshing(false);
+    if (res.source === 'live') {
+      Alert.alert('Rates Updated', `Exchange rates refreshed for ${baseCurrency}.`);
+    } else {
+      Alert.alert('Offline', 'Could not reach rate server; using cached/fallback rates.');
+    }
   };
 
   const handleSaveServerUrl = () => {
     saveSyncMeta({ server_url: serverUrl.trim() });
-    loadMeta();
+    loadAll();
     Alert.alert('Saved', 'Server URL updated.');
   };
 
@@ -70,7 +130,7 @@ export default function SettingsScreen() {
       }
       setEmail('');
       setPassword('');
-      loadMeta();
+      loadAll();
     } catch (e: any) {
       Alert.alert('Auth Failed', e.message || 'Authentication error');
     } finally {
@@ -80,7 +140,7 @@ export default function SettingsScreen() {
 
   const handleLogout = () => {
     logoutUser();
-    loadMeta();
+    loadAll();
     setSyncResult(null);
     setSyncError(null);
   };
@@ -93,7 +153,7 @@ export default function SettingsScreen() {
     try {
       const res = await runSync(force);
       setSyncResult(res);
-      loadMeta();
+      loadAll();
       Alert.alert(
         'Sync Complete',
         `Pushed: ${res.pushed.transactions} txns, Pulled: ${res.pulled.transactions} txns`
@@ -109,190 +169,240 @@ export default function SettingsScreen() {
     }
   };
 
+  const baseInfo = CURRENCY_BY_CODE[baseCurrency];
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.screenTitle}>Settings & Cloud Sync</Text>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.flex}>
+        <ScrollView
+          ref={magnetic.scrollRef}
+          onLayout={magnetic.onLayout}
+          onContentSizeChange={magnetic.onContentSizeChange}
+          onScrollEndDrag={magnetic.onScrollEndDrag}
+          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          contentContainerStyle={[
+            styles.container,
+            { paddingBottom: magnetic.spacerHeight },
+          ]}
+          keyboardShouldPersistTaps="handled">
+          <Text style={styles.screenTitle}>Settings</Text>
 
-        {/* Categories Management Link */}
-        <TouchableOpacity
-          activeOpacity={0.7}
-          style={styles.navCard}
-          onPress={() => router.push('/categories' as any)}>
-          <View style={styles.navCardLeft}>
-            <Text style={styles.navCardIcon}>🏷️</Text>
-            <View>
-              <Text style={styles.navCardTitle}>Manage Categories</Text>
-              <Text style={styles.navCardSubtitle}>
-                Customize icons, colors, add or delete categories
+          {/* Base Currency Card */}
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Base Currency</Text>
+            <TouchableOpacity
+              style={styles.baseCurrencyBtn}
+              onPress={() => setCurrencyModalVisible(true)}>
+              <View style={styles.baseCurrencyLeft}>
+                <View style={styles.symbolBadge}>
+                  <Text style={styles.symbolBadgeText}>{baseInfo?.symbol || baseCurrency}</Text>
+                </View>
+                <View style={styles.baseCurrencyInfo}>
+                  <Text style={styles.baseCurrencyCode}>
+                    {baseCurrency} — {baseInfo?.name || baseCurrency}
+                  </Text>
+                  <Text style={styles.baseCurrencySub}>
+                    {isCustomBase
+                      ? 'Custom base currency for Net Worth'
+                      : 'Default (currency of first account)'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </TouchableOpacity>
+
+            <View style={styles.fxRow}>
+              <Text style={styles.fxStatusText}>
+                FX Rates: {fxUpdatedAt ? new Date(fxUpdatedAt).toLocaleString() : 'Offline fallback'}
               </Text>
-            </View>
-          </View>
-          <Text style={styles.navChevron}>›</Text>
-        </TouchableOpacity>
-
-        {/* Sync Status Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardHeader}>Sync Status</Text>
-          <View style={styles.statusRow}>
-            <Text style={styles.statusLabel}>Device ID:</Text>
-            <Text style={styles.statusValue} numberOfLines={1}>
-              {meta?.device_id || 'Generating...'}
-            </Text>
-          </View>
-          <View style={styles.statusRow}>
-            <Text style={styles.statusLabel}>Last Synced:</Text>
-            <Text style={styles.statusValue}>
-              {meta?.last_sync_at ? new Date(meta.last_sync_at).toLocaleString() : 'Never'}
-            </Text>
-          </View>
-
-          {syncResult && (
-            <View style={styles.resultBox}>
-              <Text style={styles.resultTitle}>Last Sync Results:</Text>
-              <Text style={styles.resultText}>
-                • Pushed: {syncResult.pushed.accounts} accounts, {syncResult.pushed.categories} cats, {syncResult.pushed.transactions} txns
-              </Text>
-              <Text style={styles.resultText}>
-                • Pulled: {syncResult.pulled.accounts} accounts, {syncResult.pulled.categories} cats, {syncResult.pulled.transactions} txns
-              </Text>
-            </View>
-          )}
-
-          {syncError && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{syncError}</Text>
-            </View>
-          )}
-
-          {meta?.auth_token ? (
-            <View style={styles.syncBtnContainer}>
               <TouchableOpacity
-                style={[styles.syncBtn, syncing && styles.btnDisabled]}
-                disabled={syncing}
-                onPress={() => handleSync(false)}>
-                {syncing ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                style={styles.fxRefreshBtn}
+                disabled={fxRefreshing}
+                onPress={handleRefreshFx}>
+                {fxRefreshing ? (
+                  <ActivityIndicator size="small" color="#007AFF" />
                 ) : (
-                  <Text style={styles.syncBtnText}>🔄 Sync Now</Text>
+                  <Text style={styles.fxRefreshText}>Refresh</Text>
                 )}
               </TouchableOpacity>
+            </View>
+          </View>
 
-              {hasConflict && (
+          {/* Sync Status Card */}
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Cloud Sync</Text>
+            <View style={styles.statusRow}>
+              <Text style={styles.statusLabel}>Device ID:</Text>
+              <Text style={styles.statusValue} numberOfLines={1}>
+                {meta?.device_id || 'Generating...'}
+              </Text>
+            </View>
+            <View style={styles.statusRow}>
+              <Text style={styles.statusLabel}>Last Synced:</Text>
+              <Text style={styles.statusValue}>
+                {meta?.last_sync_at ? new Date(meta.last_sync_at).toLocaleString() : 'Never'}
+              </Text>
+            </View>
+
+            {syncResult && (
+              <View style={styles.resultBox}>
+                <Text style={styles.resultTitle}>Last Sync Results:</Text>
+                <Text style={styles.resultText}>
+                  • Pushed: {syncResult.pushed.accounts} accounts, {syncResult.pushed.categories} cats, {syncResult.pushed.transactions} txns
+                </Text>
+                <Text style={styles.resultText}>
+                  • Pulled: {syncResult.pulled.accounts} accounts, {syncResult.pulled.categories} cats, {syncResult.pulled.transactions} txns
+                </Text>
+              </View>
+            )}
+
+            {syncError && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{syncError}</Text>
+              </View>
+            )}
+
+            {meta?.auth_token ? (
+              <View style={styles.syncBtnContainer}>
                 <TouchableOpacity
-                  style={[styles.forceBtn, syncing && styles.btnDisabled]}
+                  style={[styles.syncBtn, syncing && styles.btnDisabled]}
                   disabled={syncing}
-                  onPress={() => handleSync(true)}>
-                  <Text style={styles.forceBtnText}>⚠️ Force Push (Overwrite Server)</Text>
+                  onPress={() => handleSync(false)}>
+                  {syncing ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.syncBtnText}>🔄 Sync Now</Text>
+                  )}
                 </TouchableOpacity>
-              )}
-            </View>
-          ) : (
-            <Text style={styles.notLoggedInNotice}>
-              Sign in below to enable background and manual cloud sync.
-            </Text>
-          )}
-        </View>
 
-        {/* Authentication Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardHeader}>Cloud Account</Text>
-          {meta?.auth_token ? (
-            <View>
-              <View style={styles.statusRow}>
-                <Text style={styles.statusLabel}>Logged in as:</Text>
-                <Text style={styles.statusValue}>{meta.auth_email || 'Active User'}</Text>
+                {hasConflict && (
+                  <TouchableOpacity
+                    style={[styles.forceBtn, syncing && styles.btnDisabled]}
+                    disabled={syncing}
+                    onPress={() => handleSync(true)}>
+                    <Text style={styles.forceBtnText}>⚠️ Force Push (Overwrite Server)</Text>
+                  </TouchableOpacity>
+                )}
               </View>
-              <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-                <Text style={styles.logoutBtnText}>Log Out</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View>
-              <View style={styles.authModeSwitch}>
-                <TouchableOpacity
-                  style={[styles.modeBtn, authMode === 'login' && styles.modeBtnActive]}
-                  onPress={() => setAuthMode('login')}>
-                  <Text
-                    style={[
-                      styles.modeBtnText,
-                      authMode === 'login' && styles.modeBtnTextActive,
-                    ]}>
-                    Sign In
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.modeBtn, authMode === 'register' && styles.modeBtnActive]}
-                  onPress={() => setAuthMode('register')}>
-                  <Text
-                    style={[
-                      styles.modeBtnText,
-                      authMode === 'register' && styles.modeBtnTextActive,
-                    ]}>
-                    Create Account
-                  </Text>
+            ) : (
+              <Text style={styles.notLoggedInNotice}>
+                Sign in below to enable cloud sync.
+              </Text>
+            )}
+          </View>
+
+          {/* Authentication Card */}
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Cloud Account</Text>
+            {meta?.auth_token ? (
+              <View>
+                <View style={styles.statusRow}>
+                  <Text style={styles.statusLabel}>Logged in as:</Text>
+                  <Text style={styles.statusValue}>{meta.auth_email || 'Active User'}</Text>
+                </View>
+                <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+                  <Text style={styles.logoutBtnText}>Log Out</Text>
                 </TouchableOpacity>
               </View>
+            ) : (
+              <View>
+                <View style={styles.authModeSwitch}>
+                  <TouchableOpacity
+                    style={[styles.modeBtn, authMode === 'login' && styles.modeBtnActive]}
+                    onPress={() => setAuthMode('login')}>
+                    <Text
+                      style={[
+                        styles.modeBtnText,
+                        authMode === 'login' && styles.modeBtnTextActive,
+                      ]}>
+                      Sign In
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.modeBtn, authMode === 'register' && styles.modeBtnActive]}
+                    onPress={() => setAuthMode('register')}>
+                    <Text
+                      style={[
+                        styles.modeBtnText,
+                        authMode === 'register' && styles.modeBtnTextActive,
+                      ]}>
+                      Create Account
+                    </Text>
+                  </TouchableOpacity>
+                </View>
 
-              <Text style={styles.fieldLabel}>Email</Text>
+                <Text style={styles.fieldLabel}>Email</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="name@example.com"
+                  placeholderTextColor="#ADB5BD"
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+
+                <Text style={styles.fieldLabel}>Password</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="••••••••"
+                  placeholderTextColor="#ADB5BD"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                />
+
+                <TouchableOpacity
+                  style={[styles.authSubmitBtn, syncing && styles.btnDisabled]}
+                  disabled={syncing}
+                  onPress={handleAuth}>
+                  {syncing ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.authSubmitBtnText}>
+                      {authMode === 'login' ? 'Sign In' : 'Create Account'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+
+          {/* Server Configuration */}
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Server Configuration</Text>
+            <Text style={styles.fieldLabel}>API Base URL</Text>
+            <View style={styles.serverRow}>
               <TextInput
-                style={styles.input}
-                placeholder="name@example.com"
+                style={[styles.input, styles.serverInput]}
+                value={serverUrl}
+                onChangeText={setServerUrl}
+                placeholder="http://localhost:8000"
                 placeholderTextColor="#ADB5BD"
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
                 autoCapitalize="none"
               />
-
-              <Text style={styles.fieldLabel}>Password</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="••••••••"
-                placeholderTextColor="#ADB5BD"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-              />
-
-              <TouchableOpacity
-                style={[styles.authSubmitBtn, syncing && styles.btnDisabled]}
-                disabled={syncing}
-                onPress={handleAuth}>
-                {syncing ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.authSubmitBtnText}>
-                    {authMode === 'login' ? 'Sign In' : 'Create Account'}
-                  </Text>
-                )}
+              <TouchableOpacity style={styles.saveUrlBtn} onPress={handleSaveServerUrl}>
+                <Text style={styles.saveUrlBtnText}>Save</Text>
               </TouchableOpacity>
             </View>
-          )}
-        </View>
-
-        {/* Server Configuration */}
-        <View style={styles.card}>
-          <Text style={styles.cardHeader}>Server Configuration</Text>
-          <Text style={styles.fieldLabel}>API Base URL</Text>
-          <View style={styles.serverRow}>
-            <TextInput
-              style={[styles.input, styles.serverInput]}
-              value={serverUrl}
-              onChangeText={setServerUrl}
-              placeholder="http://localhost:8000"
-              placeholderTextColor="#ADB5BD"
-              autoCapitalize="none"
-            />
-            <TouchableOpacity style={styles.saveUrlBtn} onPress={handleSaveServerUrl}>
-              <Text style={styles.saveUrlBtnText}>Save</Text>
-            </TouchableOpacity>
+            <Text style={styles.fieldHint}>
+              Connects to your local or deployed FastAPI `finnapi` instance.
+            </Text>
           </View>
-          <Text style={styles.fieldHint}>
-            Connects to your local or deployed FastAPI `finnapi` instance.
-          </Text>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <CurrencyPickerModal
+        visible={currencyModalVisible}
+        selectedCurrency={baseCurrency}
+        existingCurrencies={existingCurrencies}
+        isoCountryCode={loc.isoCountryCode}
+        title="Base Currency"
+        onSelect={handleSelectBaseCurrency}
+        onClose={() => setCurrencyModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -302,9 +412,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8F9FA',
   },
+  flex: {
+    flex: 1,
+  },
   container: {
     padding: 20,
-    paddingBottom: 100,
     gap: 16,
   },
   screenTitle: {
@@ -312,41 +424,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
     marginBottom: 4,
-  },
-  navCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E9ECEF',
-  },
-  navCardLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  navCardIcon: {
-    fontSize: 24,
-  },
-  navCardTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#212529',
-  },
-  navCardSubtitle: {
-    fontSize: 12,
-    color: '#6C757D',
-    marginTop: 2,
-  },
-  navChevron: {
-    fontSize: 24,
-    color: '#ADB5BD',
-    fontWeight: '600',
-    marginLeft: 8,
   },
   card: {
     backgroundColor: '#FFFFFF',
@@ -364,6 +441,74 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
     marginBottom: 12,
+  },
+  baseCurrencyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8F9FA',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+  },
+  baseCurrencyLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+  },
+  symbolBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    backgroundColor: '#212529',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  symbolBadgeText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  baseCurrencyInfo: {
+    flex: 1,
+  },
+  baseCurrencyCode: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  baseCurrencySub: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
+  },
+  chevron: {
+    fontSize: 22,
+    color: '#ADB5BD',
+    fontWeight: '600',
+    marginLeft: 8,
+  },
+  fxRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  fxStatusText: {
+    fontSize: 11,
+    color: '#868E96',
+    flex: 1,
+  },
+  fxRefreshBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  fxRefreshText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#007AFF',
   },
   statusRow: {
     flexDirection: 'row',
