@@ -93,6 +93,21 @@ export function getLastActiveAccount(): Account | null {
   };
 }
 
+export function getMedianAccountFromTransactions(): Account | null {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(
+    `SELECT t.account_id, t.timestamp_unix
+     FROM transactions t
+     INNER JOIN accounts a ON t.account_id = a.id
+     WHERE t.is_deleted = 0 AND a.archived = 0;`
+  );
+  if (rows.length === 0) return null;
+  const bestId = pickTypicalId(
+    rows.map((r) => ({ id: String(r.account_id), timestamp: Number(r.timestamp_unix || 0) }))
+  );
+  return bestId ? getAccount(bestId) : null;
+}
+
 export function createAccount(data: {
   name: string;
   type: AccountType;
@@ -455,6 +470,26 @@ export function setBaseCurrency(currency: string): string {
   return code;
 }
 
+export function isLocationGuessEnabled(): boolean {
+  const db = getDatabase();
+  const row = db.getFirstSync<{ value: string }>(
+    "SELECT value FROM sync_meta WHERE key = 'location_guess_enabled';"
+  );
+  if (!row) return true;
+  return row.value !== 'false' && row.value !== '0';
+}
+
+export function setLocationGuessEnabled(enabled: boolean): boolean {
+  const db = getDatabase();
+  db.runSync(
+    "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('location_guess_enabled', ?);",
+    [enabled ? 'true' : 'false']
+  );
+  return enabled;
+}
+
+export const MIN_LOCATION_GUESS_MATCHES = 3;
+
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -531,14 +566,14 @@ export function guessDefaultsFromLocation(
     (r) => haversineMeters(latitude, longitude, Number(r.latitude), Number(r.longitude)) <= radiusMeters
   );
 
-  if (nearby.length === 0) {
+  if (nearby.length < MIN_LOCATION_GUESS_MATCHES) {
     return {
       accountId: null,
       accountName: null,
       type: null,
       categoryId: null,
       categoryName: null,
-      matchCount: 0,
+      matchCount: nearby.length,
       radiusMeters,
     };
   }

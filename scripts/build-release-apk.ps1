@@ -1,6 +1,7 @@
 param(
     [string]$Tag = "",
-    [switch]$SkipUpload
+    [switch]$SkipUpload,
+    [switch]$SkipPrebuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,9 +104,13 @@ try {
 
     Push-Location $MobileDir
     try {
-        Write-Host "==> Running Expo prebuild for Android..." -ForegroundColor Cyan
-        npx.cmd expo prebuild --platform android --clean
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if (-not $SkipPrebuild -or -not (Test-Path (Join-Path $MobileDir "android"))) {
+            Write-Host "==> Running Expo prebuild for Android..." -ForegroundColor Cyan
+            npx.cmd expo prebuild --platform android --clean
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+            Write-Host "==> Skipping Expo prebuild (-SkipPrebuild)." -ForegroundColor Yellow
+        }
 
         Push-Location (Join-Path $MobileDir "android")
         try {

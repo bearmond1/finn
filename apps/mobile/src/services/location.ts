@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 import * as Location from 'expo-location';
 
-import { guessDefaultsFromLocation, LocationGuess } from '@/db/repo';
+import {
+  guessDefaultsFromLocation,
+  isLocationGuessEnabled,
+  LocationGuess,
+} from '@/db/repo';
 
 export const NEARBY_RADIUS_METERS = 20;
 
@@ -71,10 +75,12 @@ function formatGeocodePlace(place: Location.LocationGeocodedAddress): string | n
 
 function applyCoords(latitude: number, longitude: number, accuracy: number | null) {
   let guess: LocationGuess | null = null;
-  try {
-    guess = guessDefaultsFromLocation(latitude, longitude, NEARBY_RADIUS_METERS);
-  } catch (e) {
-    console.warn('Location guess failed:', e);
+  if (isLocationGuessEnabled()) {
+    try {
+      guess = guessDefaultsFromLocation(latitude, longitude, NEARBY_RADIUS_METERS);
+    } catch (e) {
+      console.warn('Location guess failed:', e);
+    }
   }
   emit({
     latitude,
@@ -83,6 +89,16 @@ function applyCoords(latitude: number, longitude: number, accuracy: number | nul
     updatedAt: Date.now(),
     guess,
   });
+}
+
+export function recomputeLocationGuess(): void {
+  if (!isLocationGuessEnabled()) {
+    emit({ guess: null });
+    return;
+  }
+  if (currentSnapshot.latitude !== null && currentSnapshot.longitude !== null) {
+    applyCoords(currentSnapshot.latitude, currentSnapshot.longitude, currentSnapshot.accuracy);
+  }
 }
 
 export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {

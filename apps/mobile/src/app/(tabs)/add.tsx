@@ -23,12 +23,15 @@ import {
   getCurrentTimeString,
   getDefaultCategory,
   getLastActiveAccount,
+  getMedianAccountFromTransactions,
   getSystemTimezoneString,
   guessCategoryByAmount,
   guessFromAccount,
+  isLocationGuessEnabled,
   listAccounts,
   listCategories,
   listTopUsedCategories,
+  MIN_LOCATION_GUESS_MATCHES,
 } from '@/db/repo';
 import { Account, Category, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -62,6 +65,7 @@ export default function AddTransactionScreen() {
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [treeModalVisible, setTreeModalVisible] = useState(false);
   const [guessHint, setGuessHint] = useState<string | null>(null);
+  const [locationGuessOn, setLocationGuessOn] = useState(true);
 
   const accountManuallyPickedRef = useRef(false);
   const typeManuallyPickedRef = useRef(false);
@@ -93,8 +97,12 @@ export default function AddTransactionScreen() {
     ) => {
       if (!acc) return;
       const snap = getLocationSnapshot();
+      const locGuessEnabled = isLocationGuessEnabled();
       const locGuess =
-        opts?.preferLocation && snap.guess && snap.guess.matchCount > 0
+        opts?.preferLocation &&
+        locGuessEnabled &&
+        snap.guess &&
+        snap.guess.matchCount >= MIN_LOCATION_GUESS_MATCHES
           ? snap.guess
           : null;
 
@@ -150,31 +158,49 @@ export default function AddTransactionScreen() {
       setCategories(allCats);
 
       const snap = getLocationSnapshot();
+      const locGuessEnabled = isLocationGuessEnabled();
+      setLocationGuessOn(locGuessEnabled);
+
       const paramAcc = params.accountId
         ? accs.find((a) => a.id === params.accountId) || null
         : null;
+      const hasValidLocGuess =
+        locGuessEnabled &&
+        Boolean(snap.guess) &&
+        (snap.guess?.matchCount ?? 0) >= MIN_LOCATION_GUESS_MATCHES;
       const guessedAcc =
-        !paramAcc && snap.guess?.accountId
+        !paramAcc && hasValidLocGuess && snap.guess?.accountId
           ? accs.find((a) => a.id === snap.guess?.accountId) || null
           : null;
 
+      // Priority: route param -> location guess (>=3 txns in 20m) -> median account -> most recent created
+      const medianAcc = !paramAcc && !guessedAcc ? getMedianAccountFromTransactions() : null;
       const resolvedAcc =
         paramAcc ||
         guessedAcc ||
+        (medianAcc ? accs.find((a) => a.id === medianAcc.id) || medianAcc : null) ||
         getLastActiveAccount() ||
         (accs.length > 0 ? accs[0] : null);
 
       setSelectedAccount(resolvedAcc);
-      applyAccountAndTypeGuesses(resolvedAcc, allCats, { preferLocation: !paramAcc });
+      applyAccountAndTypeGuesses(resolvedAcc, allCats, {
+        preferLocation: !paramAcc && hasValidLocGuess,
+      });
     } catch (e) {
       console.error('Error loading add txn dependencies:', e);
     }
   }, [applyAccountAndTypeGuesses, params.accountId]);
 
-  // Apply fresh 20m location guess if it arrives while user hasn't manually overridden yet
+  // Apply fresh 20m location guess if enabled, >=3 matches, and user hasn't manually overridden yet
   useEffect(() => {
     const guess = loc.guess;
-    if (!guess || guess.matchCount === 0 || accounts.length === 0 || categories.length === 0) {
+    if (
+      !isLocationGuessEnabled() ||
+      !guess ||
+      guess.matchCount < MIN_LOCATION_GUESS_MATCHES ||
+      accounts.length === 0 ||
+      categories.length === 0
+    ) {
       return;
     }
 
@@ -310,7 +336,10 @@ export default function AddTransactionScreen() {
 
     const snap = getLocationSnapshot();
     const guessedCat =
-      snap.guess?.type === newType && snap.guess?.categoryId
+      isLocationGuessEnabled() &&
+      (snap.guess?.matchCount ?? 0) >= MIN_LOCATION_GUESS_MATCHES &&
+      snap.guess?.type === newType &&
+      snap.guess?.categoryId
         ? categories.find((c) => c.id === snap.guess?.categoryId) || null
         : null;
     setSelectedCategory(guessedCat || getDefaultCategory(newType));
@@ -441,11 +470,16 @@ export default function AddTransactionScreen() {
     ? categoryPathMap.get(selectedCategory.id) || selectedCategory.name
     : 'None';
 
+  const hasActiveLocationMatch =
+    locationGuessOn &&
+    Boolean(loc.guess) &&
+    (loc.guess?.matchCount ?? 0) >= MIN_LOCATION_GUESS_MATCHES;
+
   const locationLabel = useMemo(() => {
     if (loc.latitude !== null && loc.longitude !== null) {
       const place =
         loc.locationName || `${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}`;
-      if (loc.guess && loc.guess.matchCount > 0) {
+      if (hasActiveLocationMatch && loc.guess) {
         return `📍 ${place} • ${loc.guess.matchCount} nearby (≤${NEARBY_RADIUS_METERS}m) • Map ›`;
       }
       return `📍 ${place} • Open 3 km Map ›`;
@@ -453,7 +487,7 @@ export default function AddTransactionScreen() {
     if (loc.loading) return '📍 Acquiring GPS location...';
     if (loc.permissionStatus === 'denied') return '📍 Location denied (tap to open Map / retry)';
     return '📍 Open 3 km Spending Map ›';
-  }, [loc]);
+  }, [hasActiveLocationMatch, loc]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -488,13 +522,13 @@ export default function AddTransactionScreen() {
               activeOpacity={0.75}
               style={[
                 styles.locationPill,
-                loc.guess && loc.guess.matchCount > 0 && styles.locationPillMatched,
+                hasActiveLocationMatch && styles.locationPillMatched,
               ]}
               onPress={() => router.push('/map' as any)}>
               <Text
                 style={[
                   styles.locationPillText,
-                  loc.guess && loc.guess.matchCount > 0 && styles.locationPillTextMatched,
+                  hasActiveLocationMatch && styles.locationPillTextMatched,
                 ]}
                 numberOfLines={1}>
                 {locationLabel}

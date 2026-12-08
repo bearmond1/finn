@@ -6,6 +6,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -19,8 +20,10 @@ import { CURRENCY_BY_CODE } from '@/constants/currencies';
 import {
   getBaseCurrency,
   getSavedBaseCurrency,
+  isLocationGuessEnabled,
   listAccounts,
   setBaseCurrency,
+  setLocationGuessEnabled,
 } from '@/db/repo';
 import { SyncMeta } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -28,7 +31,7 @@ import {
   getCachedOrFallbackRates,
   getExchangeRates,
 } from '@/services/exchange-rates';
-import { useLocationSnapshot } from '@/services/location';
+import { recomputeLocationGuess, useLocationSnapshot } from '@/services/location';
 import {
   getSyncMeta,
   loginUser,
@@ -51,6 +54,7 @@ export default function SettingsScreen() {
 
   const [baseCurrency, setBaseCurrencyState] = useState('USD');
   const [isCustomBase, setIsCustomBase] = useState(false);
+  const [locationGuessOn, setLocationGuessOn] = useState(true);
   const [existingCurrencies, setExistingCurrencies] = useState<string[]>([]);
   const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
@@ -72,6 +76,7 @@ export default function SettingsScreen() {
     const currentBase = getBaseCurrency();
     setBaseCurrencyState(currentBase);
     setIsCustomBase(Boolean(getSavedBaseCurrency()));
+    setLocationGuessOn(isLocationGuessEnabled());
 
     const cached = getCachedOrFallbackRates(currentBase);
     setFxUpdatedAt(cached.updatedAt);
@@ -91,6 +96,12 @@ export default function SettingsScreen() {
     const res = await getExchangeRates(saved, true);
     setFxUpdatedAt(res.updatedAt);
     setFxRefreshing(false);
+  };
+
+  const handleToggleLocationGuess = (nextVal: boolean) => {
+    setLocationGuessEnabled(nextVal);
+    setLocationGuessOn(nextVal);
+    recomputeLocationGuess();
   };
 
   const handleRefreshFx = async () => {
@@ -227,6 +238,24 @@ export default function SettingsScreen() {
                   <Text style={styles.fxRefreshText}>Refresh</Text>
                 )}
               </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Location Guessing Toggle */}
+          <View style={styles.card}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <Text style={styles.cardHeaderInline}>Location-Based Guessing</Text>
+                <Text style={styles.toggleSubtitle}>
+                  Preset account, type, and category when at least 3 past transactions exist within 20 m.
+                </Text>
+              </View>
+              <Switch
+                value={locationGuessOn}
+                onValueChange={handleToggleLocationGuess}
+                trackColor={{ false: '#CED4DA', true: '#007AFF' }}
+                thumbColor="#FFFFFF"
+              />
             </View>
           </View>
 
@@ -509,6 +538,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#007AFF',
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  toggleTextCol: {
+    flex: 1,
+  },
+  cardHeaderInline: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  toggleSubtitle: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 4,
+    lineHeight: 17,
   },
   statusRow: {
     flexDirection: 'row',
