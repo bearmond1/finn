@@ -2,7 +2,6 @@ import React, { useCallback, useState } from 'react';
 import {
   Alert,
   FlatList,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
 import { getAccount, listTransactions, updateAccount } from '@/db/repo';
 import { Account, AccountType, Transaction } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -125,10 +125,7 @@ export default function AccountDetailScreen() {
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <FlatList
         ref={magnetic.scrollRef}
-        onLayout={magnetic.onLayout}
-        onContentSizeChange={magnetic.onContentSizeChange}
-        onScrollEndDrag={magnetic.onScrollEndDrag}
-        onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+        {...magnetic.scrollProps}
         data={transactions}
         keyExtractor={(item) => item.id}
         contentContainerStyle={[
@@ -264,7 +261,7 @@ export default function AccountDetailScreen() {
         onClose={() => setEditVisible(false)}
         maxHeightRatio={0.86}>
         <Text style={styles.modalTitle}>Edit Account</Text>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <MagneticModalScrollView>
           <Text style={styles.fieldLabel}>Account Name</Text>
           <TextInput
             style={styles.input}
@@ -336,7 +333,7 @@ export default function AccountDetailScreen() {
               <Text style={styles.saveBtnText}>Save</Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
+        </MagneticModalScrollView>
       </KeyboardSheetModal>
     </SafeAreaView>
   );

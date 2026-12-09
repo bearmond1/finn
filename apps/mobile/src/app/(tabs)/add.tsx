@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { CategoryTreeModal } from '@/components/category-tree-modal';
+import { DateTimePickerModal, DateTimeValue } from '@/components/date-time-picker-modal';
 import {
   buildCategoryPathMap,
   createTransaction,
@@ -80,6 +81,8 @@ export default function AddTransactionScreen() {
     time: getCurrentTimeString(),
     tz: getSystemTimezoneString(),
   });
+  const [customDateTime, setCustomDateTime] = useState<DateTimeValue | null>(null);
+  const [dateTimeModalVisible, setDateTimeModalVisible] = useState(false);
 
   const parsedAmount = useMemo(() => {
     const val = parseFloat(amountStr.replace(',', '.'));
@@ -386,6 +389,9 @@ export default function AddTransactionScreen() {
         accountId: selectedAccount.id,
         toAccountId: type === 'transfer' ? toAccount?.id : null,
         categoryId: type === 'transfer' ? null : selectedCategory?.id,
+        date: customDateTime?.date,
+        time: customDateTime?.time,
+        timezone: customDateTime?.timezone,
         payee: payee.trim() || null,
         note: note.trim() || null,
         locationName: snap.locationName,
@@ -396,6 +402,7 @@ export default function AddTransactionScreen() {
       setAmountStr('');
       setPayee('');
       setNote('');
+      setCustomDateTime(null);
       setGuessHint(null);
       accountManuallyPickedRef.current = false;
       typeManuallyPickedRef.current = false;
@@ -405,7 +412,7 @@ export default function AddTransactionScreen() {
     } catch (e: any) {
       Alert.alert('Error Saving Transaction', e.message || 'Unknown error');
     }
-  }, [amountStr, note, payee, selectedAccount, selectedCategory, toAccount, type]);
+  }, [amountStr, customDateTime, note, payee, selectedAccount, selectedCategory, toAccount, type]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -497,10 +504,7 @@ export default function AddTransactionScreen() {
         {...panResponder.panHandlers}>
         <ScrollView
           ref={magnetic.scrollRef}
-          onLayout={magnetic.onLayout}
-          onContentSizeChange={magnetic.onContentSizeChange}
-          onScrollEndDrag={magnetic.onScrollEndDrag}
-          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          {...magnetic.scrollProps}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: magnetic.spacerHeight },
@@ -509,11 +513,24 @@ export default function AddTransactionScreen() {
           {/* Header */}
           <View style={styles.topBar}>
             <Text style={styles.screenTitle}>Add Transaction</Text>
-            <View style={styles.timestampBadge}>
-              <Text style={styles.timestampText}>
-                {currentTime.date} {currentTime.time} ({currentTime.tz})
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={[
+                styles.timestampBadge,
+                customDateTime && styles.timestampBadgeCustom,
+              ]}
+              onPress={() => setDateTimeModalVisible(true)}>
+              <Text
+                style={[
+                  styles.timestampText,
+                  customDateTime && styles.timestampTextCustom,
+                ]}>
+                {customDateTime
+                  ? `${customDateTime.date} ${customDateTime.time.slice(0, 5)}`
+                  : `${currentTime.date} ${currentTime.time.slice(0, 5)}`}{' '}
+                ▾
               </Text>
-            </View>
+            </TouchableOpacity>
           </View>
 
           {/* GPS Pill — Tap opens 3 km Spending Map */}
@@ -755,6 +772,18 @@ export default function AddTransactionScreen() {
         onClose={() => setTreeModalVisible(false)}
         onManage={() => router.push('/categories' as any)}
       />
+
+      <DateTimePickerModal
+        visible={dateTimeModalVisible}
+        date={customDateTime?.date ?? currentTime.date}
+        time={customDateTime?.time ?? currentTime.time}
+        timezone={customDateTime?.timezone ?? currentTime.tz}
+        title="Transaction Date & Time"
+        showResetToNow={Boolean(customDateTime)}
+        onConfirm={(val) => setCustomDateTime(val)}
+        onResetToNow={() => setCustomDateTime(null)}
+        onClose={() => setDateTimeModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -783,14 +812,22 @@ const styles = StyleSheet.create({
   },
   timestampBadge: {
     backgroundColor: '#E9ECEF',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  timestampBadgeCustom: {
+    backgroundColor: '#E7F1FF',
+    borderWidth: 1,
+    borderColor: '#007AFF',
   },
   timestampText: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#495057',
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  timestampTextCustom: {
+    color: '#007AFF',
   },
   locationRow: {
     flexDirection: 'row',

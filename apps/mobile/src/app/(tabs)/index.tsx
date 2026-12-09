@@ -180,10 +180,7 @@ export default function FeedScreen() {
 
           <FlatList
             ref={magnetic.scrollRef}
-            onLayout={magnetic.onLayout}
-            onContentSizeChange={magnetic.onContentSizeChange}
-            onScrollEndDrag={magnetic.onScrollEndDrag}
-            onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+            {...magnetic.scrollProps}
             data={transactions}
             keyExtractor={(item) => item.id}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}

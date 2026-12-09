@@ -189,10 +189,7 @@ export default function SettingsScreen() {
         style={styles.flex}>
         <ScrollView
           ref={magnetic.scrollRef}
-          onLayout={magnetic.onLayout}
-          onContentSizeChange={magnetic.onContentSizeChange}
-          onScrollEndDrag={magnetic.onScrollEndDrag}
-          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          {...magnetic.scrollProps}
           contentContainerStyle={[
             styles.container,
             { paddingBottom: magnetic.spacerHeight },

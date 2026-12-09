@@ -3,7 +3,6 @@ import {
   Alert,
   FlatList,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,6 +14,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
 import { CURRENCY_BY_CODE, deduceSuggestedCurrencies } from '@/constants/currencies';
 import { createAccount, listAccounts } from '@/db/repo';
 import { Account, AccountType } from '@/db/types';
@@ -128,10 +128,7 @@ export default function AccountsScreen() {
         {/* Account List (no initial balance shown here) */}
         <FlatList
           ref={magnetic.scrollRef}
-          onLayout={magnetic.onLayout}
-          onContentSizeChange={magnetic.onContentSizeChange}
-          onScrollEndDrag={magnetic.onScrollEndDrag}
-          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          {...magnetic.scrollProps}
           data={accounts}
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
@@ -186,7 +183,7 @@ export default function AccountsScreen() {
           maxHeightRatio={0.86}>
           <Text style={styles.modalTitle}>New Account</Text>
 
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <MagneticModalScrollView>
             <Text style={styles.fieldLabel}>Account Name</Text>
             <TextInput
               style={styles.input}
@@ -264,7 +261,7 @@ export default function AccountsScreen() {
                 <Text style={styles.createBtnText}>Create Account</Text>
               </TouchableOpacity>
             </View>
-          </ScrollView>
+          </MagneticModalScrollView>
         </KeyboardSheetModal>
 
         {/* Currency List Picker with Deduced Suggestions + A–Z Shortcut Rail */}

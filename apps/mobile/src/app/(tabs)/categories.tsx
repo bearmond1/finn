@@ -14,6 +14,7 @@ import { useFocusEffect } from 'expo-router';
 
 import { EmojiPicker } from '@/components/emoji-picker';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
 import {
   buildCategoryTree,
   CategoryTreeNode,
@@ -262,10 +263,7 @@ export default function CategoriesScreen() {
         {/* Category Tree List with Magnetic Overscroll */}
         <ScrollView
           ref={magnetic.scrollRef}
-          onLayout={magnetic.onLayout}
-          onContentSizeChange={magnetic.onContentSizeChange}
-          onScrollEndDrag={magnetic.onScrollEndDrag}
-          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          {...magnetic.scrollProps}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: magnetic.spacerHeight },
@@ -286,7 +284,7 @@ export default function CategoriesScreen() {
             {editingCategory ? 'Customize Category' : 'New Category'}
           </Text>
 
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <MagneticModalScrollView>
             <Text style={styles.fieldLabel}>Name</Text>
             <TextInput
               style={styles.input}
@@ -377,7 +375,7 @@ export default function CategoriesScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-          </ScrollView>
+          </MagneticModalScrollView>
         </KeyboardSheetModal>
       </View>
     </SafeAreaView>

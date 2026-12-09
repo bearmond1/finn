@@ -46,6 +46,63 @@ export function getCurrentTimeString(): string {
   return `${hours}:${minutes}:${seconds}`;
 }
 
+/**
+ * Normalizes HH:MM or HH:MM:SS into strict HH:MM:SS. Falls back to 00:00:00 if missing.
+ */
+export function normalizeTimeString(timeStr?: string | null): string {
+  if (!timeStr) return '00:00:00';
+  const trimmed = timeStr.trim();
+  const full = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(trimmed);
+  if (full) {
+    const h = Math.max(0, Math.min(23, Number(full[1])));
+    const m = Math.max(0, Math.min(59, Number(full[2])));
+    const s = Math.max(0, Math.min(59, Number(full[3])));
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (hm) {
+    const h = Math.max(0, Math.min(23, Number(hm[1])));
+    const m = Math.max(0, Math.min(59, Number(hm[2])));
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+  }
+  return '00:00:00';
+}
+
+/**
+ * Automatically computes Unix epoch seconds from YYYY-MM-DD, HH:MM[:SS], and ±HH:MM timezone.
+ */
+export function computeTimestampUnix(
+  dateStr: string,
+  timeStr?: string | null,
+  tzStr?: string | null
+): number {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!dateMatch) {
+    return Math.floor(Date.now() / 1000);
+  }
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+
+  const normalizedTime = normalizeTimeString(timeStr);
+  const timeMatch = /^(\d{2}):(\d{2}):(\d{2})$/.exec(normalizedTime);
+  const hour = timeMatch ? Number(timeMatch[1]) : 0;
+  const minute = timeMatch ? Number(timeMatch[2]) : 0;
+  const second = timeMatch ? Number(timeMatch[3]) : 0;
+
+  const tz =
+    tzStr && /^[+-]\d{2}:\d{2}$/.test(tzStr.trim())
+      ? tzStr.trim()
+      : getSystemTimezoneString();
+  const tzSign = tz[0] === '-' ? -1 : 1;
+  const tzHours = Number(tz.slice(1, 3));
+  const tzMinutes = Number(tz.slice(4, 6));
+  const offsetSeconds = tzSign * (tzHours * 3600 + tzMinutes * 60);
+
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  return Math.floor(utcMs / 1000) - offsetSeconds;
+}
+
 // ---------------------------------------------------------------------------
 // Accounts
 // ---------------------------------------------------------------------------
@@ -315,6 +372,9 @@ export function createTransaction(data: {
   accountId?: string;
   toAccountId?: string | null;
   categoryId?: string | null;
+  date?: string;
+  time?: string | null;
+  timezone?: string | null;
   payee?: string | null;
   note?: string | null;
   tags?: string[];
@@ -345,10 +405,16 @@ export function createTransaction(data: {
   }
 
   const now = new Date();
-  const dateStr = getCurrentDateString();
-  const timeStr = getCurrentTimeString();
-  const tzStr = getSystemTimezoneString();
-  const timestampUnix = Math.floor(now.getTime() / 1000);
+  const dateStr = data.date && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : getCurrentDateString();
+  const timeStr = data.time ? normalizeTimeString(data.time) : getCurrentTimeString();
+  const tzStr =
+    data.timezone && /^[+-]\d{2}:\d{2}$/.test(data.timezone)
+      ? data.timezone
+      : getSystemTimezoneString();
+  const timestampUnix =
+    data.date || data.time || data.timezone
+      ? computeTimestampUnix(dateStr, timeStr, tzStr)
+      : Math.floor(now.getTime() / 1000);
   const isoNow = now.toISOString();
 
   const id = generateUUID();
@@ -788,14 +854,111 @@ export function listSpendingPlacesNear(
 export function updateTransaction(
   id: string,
   data: {
+    type?: TransactionType;
+    amount?: number;
+    accountId?: string;
+    toAccountId?: string | null;
+    categoryId?: string | null;
+    date?: string;
+    time?: string | null;
+    timezone?: string | null;
     payee?: string | null;
     note?: string | null;
-    categoryId?: string | null;
   }
 ): Transaction {
   const db = getDatabase();
+  const existing = getTransaction(id);
+  if (!existing) {
+    throw new Error('Transaction not found.');
+  }
+
+  const nextType: TransactionType = data.type ?? existing.type;
+  const nextAccountId = data.accountId ?? existing.account_id;
+  const nextAccount = getAccount(nextAccountId);
+  if (!nextAccount) {
+    throw new Error('Account not found.');
+  }
+
+  const nextAmount = data.amount !== undefined ? data.amount : Number(existing.amount);
+  if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+    throw new Error('Amount must be a positive number.');
+  }
+
   const updates: string[] = [];
   const params: any[] = [];
+
+  if (data.type !== undefined) {
+    updates.push('type = ?');
+    params.push(nextType);
+  }
+
+  if (data.amount !== undefined) {
+    updates.push('amount = ?', 'exchange_rate = 1.0', 'converted_amount = ?');
+    params.push(nextAmount, nextAmount);
+  }
+
+  if (data.accountId !== undefined) {
+    updates.push('account_id = ?', 'currency = ?');
+    params.push(nextAccount.id, nextAccount.currency);
+  }
+
+  if (nextType === 'transfer') {
+    const nextToAccountId =
+      data.toAccountId !== undefined ? data.toAccountId : existing.to_account_id || null;
+    if (!nextToAccountId) {
+      throw new Error('Select a destination account for this transfer.');
+    }
+    if (nextToAccountId === nextAccount.id) {
+      throw new Error('Source and destination accounts must be different.');
+    }
+    const targetAccount = getAccount(nextToAccountId);
+    if (!targetAccount) {
+      throw new Error('Destination account not found.');
+    }
+    if (targetAccount.currency !== nextAccount.currency) {
+      throw new Error('Transfers must be between accounts with the same currency.');
+    }
+    if (data.toAccountId !== undefined || data.type !== undefined) {
+      updates.push('to_account_id = ?');
+      params.push(nextToAccountId);
+    }
+    if (data.type !== undefined || data.categoryId !== undefined) {
+      updates.push('category_id = ?');
+      params.push(null);
+    }
+  } else {
+    if (data.type !== undefined || data.toAccountId !== undefined) {
+      updates.push('to_account_id = ?');
+      params.push(null);
+    }
+    if (data.categoryId !== undefined) {
+      updates.push('category_id = ?');
+      params.push(data.categoryId || null);
+    } else if (data.type !== undefined && existing.type === 'transfer' && !existing.category_id) {
+      const defaultCat = getDefaultCategory(nextType);
+      updates.push('category_id = ?');
+      params.push(defaultCat ? defaultCat.id : null);
+    }
+  }
+
+  if (data.date !== undefined || data.time !== undefined || data.timezone !== undefined) {
+    const nextDate = data.date !== undefined ? data.date.trim() : existing.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      throw new Error('Date must use YYYY-MM-DD format.');
+    }
+    const nextTime =
+      data.time !== undefined
+        ? normalizeTimeString(data.time)
+        : normalizeTimeString(existing.time);
+    const nextTz =
+      data.timezone !== undefined && data.timezone
+        ? data.timezone.trim()
+        : existing.timezone || getSystemTimezoneString();
+    const nextUnix = computeTimestampUnix(nextDate, nextTime, nextTz);
+
+    updates.push('date = ?', 'time = ?', 'timezone = ?', 'timestamp_unix = ?');
+    params.push(nextDate, nextTime, nextTz, nextUnix);
+  }
 
   if (data.payee !== undefined) {
     updates.push('payee = ?');
@@ -804,10 +967,6 @@ export function updateTransaction(
   if (data.note !== undefined) {
     updates.push('note = ?');
     params.push(data.note ? data.note.trim() : null);
-  }
-  if (data.categoryId !== undefined) {
-    updates.push('category_id = ?');
-    params.push(data.categoryId || null);
   }
 
   if (updates.length > 0) {

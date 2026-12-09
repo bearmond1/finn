@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +15,7 @@ import {
 } from '@/db/categories';
 import { Category, TransactionType } from '@/db/types';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
+import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
 
 interface CategoryTreeModalProps {
   visible: boolean;
@@ -150,7 +150,7 @@ export function CategoryTreeModal({
             onChangeText={setSearch}
           />
 
-          <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+          <MagneticModalScrollView style={styles.list}>
             {search.trim().length > 0 ? (
               searchResults.length > 0 ? (
                 searchResults.map((cat) => {
@@ -183,7 +183,7 @@ export function CategoryTreeModal({
             ) : (
               tree.map(renderNode)
             )}
-          </ScrollView>
+          </MagneticModalScrollView>
     </KeyboardSheetModal>
   );
 }

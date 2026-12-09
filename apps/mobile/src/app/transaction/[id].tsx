@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -14,42 +13,44 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { CategoryTreeModal } from '@/components/category-tree-modal';
+import { DateTimePickerModal, DateTimeValue } from '@/components/date-time-picker-modal';
+import { AccountPickerModal, FieldEditModal } from '@/components/transaction-edit-modals';
 import {
   deleteTransaction,
+  filterCategoriesByType,
+  getDefaultCategory,
   getTransaction,
+  listAccounts,
   listCategories,
   updateTransaction,
 } from '@/db/repo';
-import { Category, Transaction } from '@/db/types';
+import { Account, Category, Transaction, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { formatMoney } from '@/utils/format';
+
+type ActiveFieldModal = 'amount' | 'payee' | 'note' | null;
+type AccountPickerMode = 'from' | 'to' | null;
 
 export default function TransactionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const magnetic = useMagneticScroll();
 
   const [txn, setTxn] = useState<Transaction | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
-  const [editing, setEditing] = useState(false);
-  const [payee, setPayee] = useState('');
-  const [note, setNote] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [treeVisible, setTreeVisible] = useState(false);
+  const [dateTimeVisible, setDateTimeVisible] = useState(false);
+  const [accountPickerMode, setAccountPickerMode] = useState<AccountPickerMode>(null);
+  const [activeField, setActiveField] = useState<ActiveFieldModal>(null);
 
   const loadTxn = useCallback(() => {
     if (!id) return;
     try {
       const record = getTransaction(String(id));
       setTxn(record);
-      const cats = listCategories();
-      setCategories(cats);
-      if (record) {
-        setPayee(record.payee || '');
-        setNote(record.note || '');
-        const matched = cats.find((c) => c.id === record.category_id) || null;
-        setSelectedCategory(matched);
-      }
+      setAccounts(listAccounts(false));
+      setCategories(listCategories(false));
     } catch (e) {
       console.error('Error loading transaction detail:', e);
     }
@@ -61,18 +62,122 @@ export default function TransactionDetailScreen() {
     }, [loadTxn])
   );
 
-  const handleSaveEdit = () => {
-    if (!txn) return;
-    try {
-      updateTransaction(txn.id, {
-        payee: payee.trim() || null,
-        note: note.trim() || null,
-        categoryId: txn.type === 'transfer' ? null : selectedCategory?.id || null,
+  const applyUpdate = useCallback(
+    (patch: Parameters<typeof updateTransaction>[1]) => {
+      if (!txn) return false;
+      try {
+        updateTransaction(txn.id, patch);
+        loadTxn();
+        return true;
+      } catch (e: any) {
+        Alert.alert('Update Failed', e.message || 'Could not update transaction.');
+        return false;
+      }
+    },
+    [txn, loadTxn]
+  );
+
+  const handleTypeSwitch = (nextType: TransactionType) => {
+    if (!txn || nextType === txn.type) return;
+
+    if (nextType === 'transfer') {
+      const sameCurrencyTargets = accounts.filter(
+        (a) => a.id !== txn.account_id && a.currency === txn.currency
+      );
+      if (sameCurrencyTargets.length === 0) {
+        Alert.alert(
+          'Destination Required',
+          `Create another ${txn.currency} account to convert this transaction into a transfer.`
+        );
+        return;
+      }
+      applyUpdate({
+        type: 'transfer',
+        toAccountId: sameCurrencyTargets[0].id,
+        categoryId: null,
       });
-      setEditing(false);
-      loadTxn();
-    } catch (e: any) {
-      Alert.alert('Update Failed', e.message || 'Could not update transaction.');
+      return;
+    }
+
+    const matchingCats = filterCategoriesByType(categories, nextType);
+    const keepCurrent = txn.category_id && matchingCats.some((c) => c.id === txn.category_id);
+    const nextCategoryId = keepCurrent
+      ? txn.category_id
+      : getDefaultCategory(nextType)?.id ?? null;
+
+    applyUpdate({
+      type: nextType,
+      toAccountId: null,
+      categoryId: nextCategoryId,
+    });
+  };
+
+  const handleSelectAccount = (acc: Account) => {
+    if (!txn) return;
+
+    if (accountPickerMode === 'to') {
+      applyUpdate({ toAccountId: acc.id });
+      return;
+    }
+
+    if (txn.type === 'transfer') {
+      const currentTarget = accounts.find((a) => a.id === txn.to_account_id);
+      const validTarget =
+        currentTarget && currentTarget.id !== acc.id && currentTarget.currency === acc.currency
+          ? currentTarget
+          : accounts.find((a) => a.id !== acc.id && a.currency === acc.currency);
+
+      if (!validTarget) {
+        Alert.alert(
+          'Currency Mismatch',
+          `Transfers require another ${acc.currency} account as destination.`
+        );
+        return;
+      }
+      applyUpdate({ accountId: acc.id, toAccountId: validTarget.id });
+      return;
+    }
+
+    applyUpdate({ accountId: acc.id });
+  };
+
+  const handleSelectCategory = (cat: Category) => {
+    applyUpdate({ categoryId: cat.id });
+  };
+
+  const handleConfirmDateTime = (val: DateTimeValue) => {
+    applyUpdate({
+      date: val.date,
+      time: val.time,
+      timezone: val.timezone,
+    });
+  };
+
+  const handleSaveField = (raw: string) => {
+    if (!txn || !activeField) return;
+    if (activeField === 'amount') {
+      const parsed = parseFloat(raw.replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert('Invalid Amount', 'Please enter a valid positive amount.');
+        return;
+      }
+      if (applyUpdate({ amount: parsed })) {
+        setActiveField(null);
+      }
+      return;
+    }
+
+    if (activeField === 'payee') {
+      if (applyUpdate({ payee: raw.trim() || null })) {
+        setActiveField(null);
+      }
+      return;
+    }
+
+    if (activeField === 'note') {
+      if (applyUpdate({ note: raw.trim() || null })) {
+        setActiveField(null);
+      }
     }
   };
 
@@ -90,6 +195,14 @@ export default function TransactionDetailScreen() {
       },
     ]);
   };
+
+  const pickerAccounts = useMemo(() => {
+    if (!txn) return accounts;
+    if (accountPickerMode === 'to') {
+      return accounts.filter((a) => a.id !== txn.account_id && a.currency === txn.currency);
+    }
+    return accounts;
+  }, [accounts, accountPickerMode, txn]);
 
   if (!txn) {
     return (
@@ -122,200 +235,207 @@ export default function TransactionDetailScreen() {
         style={styles.flex}>
         <ScrollView
           ref={magnetic.scrollRef}
-          onLayout={magnetic.onLayout}
-          onContentSizeChange={magnetic.onContentSizeChange}
-          onScrollEndDrag={magnetic.onScrollEndDrag}
-          onMomentumScrollEnd={magnetic.onMomentumScrollEnd}
+          {...magnetic.scrollProps}
           contentContainerStyle={[
             styles.container,
             { paddingBottom: magnetic.spacerHeight },
           ]}
           keyboardShouldPersistTaps="handled">
-          {/* Hero Card */}
+          {/* Hero Card — directly interactive */}
           <View style={styles.heroCard}>
-            <View style={styles.heroIconBox}>
+            <TouchableOpacity
+              activeOpacity={isTransfer ? 1 : 0.7}
+              disabled={isTransfer}
+              style={styles.heroIconBox}
+              onPress={() => setTreeVisible(true)}>
               <Text style={styles.heroIcon}>
                 {isTransfer ? '⇄' : txn.category_icon || '📦'}
               </Text>
+            </TouchableOpacity>
+
+            {/* Tap to switch type */}
+            <View style={styles.typeSwitcher}>
+              {(['expense', 'income', 'transfer'] as TransactionType[]).map((t) => (
+                <TouchableOpacity
+                  key={t}
+                  style={[styles.typeChip, txn.type === t && styles.typeChipActive]}
+                  onPress={() => handleTypeSwitch(t)}>
+                  <Text
+                    style={[
+                      styles.typeChipText,
+                      txn.type === t && styles.typeChipTextActive,
+                    ]}>
+                    {t.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
-            <View style={styles.typeBadge}>
-              <Text style={styles.typeBadgeText}>{txn.type.toUpperCase()}</Text>
-            </View>
-            <Text style={[styles.heroAmount, { color: amountColor }]}>
-              {sign} {txn.currency} {formatMoney(Number(txn.amount))}
-            </Text>
+
+            {/* Tap amount to edit */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.heroAmountBtn}
+              onPress={() => setActiveField('amount')}>
+              <Text style={[styles.heroAmount, { color: amountColor }]}>
+                {sign} {txn.currency} {formatMoney(Number(txn.amount))}
+              </Text>
+              <Text style={styles.tapHint}>Tap amount to edit</Text>
+            </TouchableOpacity>
+
             <Text style={styles.heroSubtitle}>
               {txn.payee || txn.category_name || txn.type}
             </Text>
           </View>
 
-          {/* Details or Edit Form */}
-          {editing ? (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Edit Transaction</Text>
-
-              {!isTransfer && (
-                <>
-                  <Text style={styles.fieldLabel}>Category</Text>
-                  <TouchableOpacity
-                    style={styles.pickerBtn}
-                    onPress={() => setTreeVisible(true)}>
-                    <Text style={styles.pickerBtnText}>
-                      {selectedCategory
-                        ? `${selectedCategory.icon || '📦'} ${selectedCategory.name}`
-                        : 'Choose category'}
-                    </Text>
-                    <Text style={styles.pickerChevron}>▾</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-
-              <Text style={styles.fieldLabel}>Payee / Merchant</Text>
-              <TextInput
-                style={styles.input}
-                value={payee}
-                onChangeText={setPayee}
-                placeholder="Payee name"
-                placeholderTextColor="#ADB5BD"
-              />
-
-              <Text style={styles.fieldLabel}>Note</Text>
-              <TextInput
-                style={[styles.input, styles.noteInput]}
-                value={note}
-                onChangeText={setNote}
-                placeholder="Optional note"
-                placeholderTextColor="#ADB5BD"
-                multiline
-              />
-
-              <View style={styles.editActions}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={() => {
-                    setEditing(false);
-                    loadTxn();
-                  }}>
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.saveBtn} onPress={handleSaveEdit}>
-                  <Text style={styles.saveBtnText}>Save</Text>
-                </TouchableOpacity>
-              </View>
+          {/* Direct Tap-to-Edit Details Card */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle}>Details</Text>
+              <Text style={styles.cardHint}>Tap any field to edit</Text>
             </View>
-          ) : (
-            <View style={styles.card}>
-              <View style={styles.cardHeaderRow}>
-                <Text style={styles.cardTitle}>Details</Text>
-                <TouchableOpacity onPress={() => setEditing(true)}>
-                  <Text style={styles.editLink}>Edit</Text>
-                </TouchableOpacity>
+
+            {/* Account */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.detailRow}
+              onPress={() => setAccountPickerMode('from')}>
+              <Text style={styles.detailLabel}>
+                {isTransfer ? 'From Account' : 'Account'}
+              </Text>
+              <View style={styles.valueWithChevron}>
+                <Text style={styles.editableValue}>
+                  {txn.account_name || txn.account_id}
+                </Text>
+                <Text style={styles.rowChevron}>›</Text>
               </View>
+            </TouchableOpacity>
 
+            {/* To Account (Transfer) */}
+            {isTransfer && (
               <TouchableOpacity
+                activeOpacity={0.7}
                 style={styles.detailRow}
-                onPress={() => router.push(`/account/${txn.account_id}` as any)}>
-                <Text style={styles.detailLabel}>
-                  {isTransfer ? 'From Account' : 'Account'}
-                </Text>
-                <Text style={styles.detailLinkValue}>
-                  {txn.account_name || txn.account_id} ›
-                </Text>
-              </TouchableOpacity>
-
-              {isTransfer && txn.to_account_id && (
-                <TouchableOpacity
-                  style={styles.detailRow}
-                  onPress={() => router.push(`/account/${txn.to_account_id}` as any)}>
-                  <Text style={styles.detailLabel}>To Account</Text>
-                  <Text style={styles.detailLinkValue}>
-                    {txn.to_account_name || txn.to_account_id} ›
+                onPress={() => setAccountPickerMode('to')}>
+                <Text style={styles.detailLabel}>To Account</Text>
+                <View style={styles.valueWithChevron}>
+                  <Text style={styles.editableValue}>
+                    {txn.to_account_name || txn.to_account_id || 'Select account'}
                   </Text>
-                </TouchableOpacity>
-              )}
-
-              {!isTransfer && (
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Category</Text>
-                  <Text style={styles.detailValue}>
-                    {txn.category_icon ? `${txn.category_icon} ` : ''}
-                    {txn.category_path || txn.category_name || 'Uncategorized'}
-                  </Text>
+                  <Text style={styles.rowChevron}>›</Text>
                 </View>
-              )}
+              </TouchableOpacity>
+            )}
 
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Date & Time</Text>
-                <Text style={styles.detailValue}>
+            {/* Category */}
+            {!isTransfer && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={styles.detailRow}
+                onPress={() => setTreeVisible(true)}>
+                <Text style={styles.detailLabel}>Category</Text>
+                <View style={styles.valueWithChevron}>
+                  <Text style={styles.editableValue}>
+                    {txn.category_icon ? `${txn.category_icon} ` : ''}
+                    {txn.category_path || txn.category_name || 'Choose category'}
+                  </Text>
+                  <Text style={styles.rowChevron}>›</Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {/* Date & Time */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.detailRow}
+              onPress={() => setDateTimeVisible(true)}>
+              <Text style={styles.detailLabel}>Date & Time</Text>
+              <View style={styles.valueWithChevron}>
+                <Text style={styles.editableValue}>
                   {txn.date}
-                  {txn.time ? ` ${txn.time}` : ''}
+                  {txn.time ? ` ${txn.time.slice(0, 5)}` : ''}
                   {txn.timezone ? ` (${txn.timezone})` : ''}
                 </Text>
+                <Text style={styles.rowChevron}>›</Text>
               </View>
+            </TouchableOpacity>
 
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Currency</Text>
-                <Text style={styles.detailValue}>{txn.currency}</Text>
+            {/* Payee */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.detailRow}
+              onPress={() => setActiveField('payee')}>
+              <Text style={styles.detailLabel}>Payee</Text>
+              <View style={styles.valueWithChevron}>
+                <Text style={txn.payee ? styles.editableValue : styles.placeholderValue}>
+                  {txn.payee || 'Add payee'}
+                </Text>
+                <Text style={styles.rowChevron}>›</Text>
               </View>
+            </TouchableOpacity>
 
-              {txn.payee ? (
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Payee</Text>
-                  <Text style={styles.detailValue}>{txn.payee}</Text>
-                </View>
-              ) : null}
-
-              {txn.note ? (
-                <View style={styles.detailBlock}>
-                  <Text style={styles.detailLabel}>Note</Text>
-                  <Text style={styles.noteText}>{txn.note}</Text>
-                </View>
-              ) : null}
-
-              {parsedTags.length > 0 && (
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Tags</Text>
-                  <Text style={styles.detailValue}>{parsedTags.join(', ')}</Text>
-                </View>
-              )}
-
-              {(txn.location_name || hasCoords) ? (
-                <TouchableOpacity
-                  style={styles.detailRow}
-                  onPress={() =>
-                    router.push(
-                      hasCoords
-                        ? ({
-                            pathname: '/map',
-                            params: {
-                              lat: String(txn.latitude),
-                              lon: String(txn.longitude),
-                            },
-                          } as any)
-                        : ('/map' as any)
-                    )
-                  }>
-                  <Text style={styles.detailLabel}>Location</Text>
-                  <Text style={styles.detailLinkValue}>
-                    {txn.location_name ? `${txn.location_name}\n` : ''}
-                    {hasCoords
-                      ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)} ›`
-                      : 'Open Map ›'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Unix Time</Text>
-                <Text style={styles.monoValue}>{txn.timestamp_unix}</Text>
+            {/* Note */}
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.detailBlock}
+              onPress={() => setActiveField('note')}>
+              <View style={styles.noteHeaderRow}>
+                <Text style={styles.detailLabel}>Note</Text>
+                <Text style={styles.rowChevron}>›</Text>
               </View>
+              <Text style={txn.note ? styles.noteText : styles.placeholderNote}>
+                {txn.note || 'Add a note...'}
+              </Text>
+            </TouchableOpacity>
 
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Record ID</Text>
-                <Text style={styles.monoValue}>{txn.id.slice(0, 8)}…</Text>
-              </View>
+            {/* Currency (Derived from Account) */}
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Currency</Text>
+              <Text style={styles.detailValue}>{txn.currency}</Text>
             </View>
-          )}
+
+            {parsedTags.length > 0 && (
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Tags</Text>
+                <Text style={styles.detailValue}>{parsedTags.join(', ')}</Text>
+              </View>
+            )}
+
+            {(txn.location_name || hasCoords) ? (
+              <TouchableOpacity
+                style={styles.detailRow}
+                onPress={() =>
+                  router.push(
+                    hasCoords
+                      ? ({
+                          pathname: '/map',
+                          params: {
+                            lat: String(txn.latitude),
+                            lon: String(txn.longitude),
+                          },
+                        } as any)
+                      : ('/map' as any)
+                  )
+                }>
+                <Text style={styles.detailLabel}>Location</Text>
+                <Text style={styles.detailLinkValue}>
+                  {txn.location_name ? `${txn.location_name}\n` : ''}
+                  {hasCoords
+                    ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)} ›`
+                    : 'Open Map ›'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Unix Time</Text>
+              <Text style={styles.monoValue}>{txn.timestamp_unix}</Text>
+            </View>
+
+            <View style={[styles.detailRow, styles.lastRow]}>
+              <Text style={styles.detailLabel}>Record ID</Text>
+              <Text style={styles.monoValue}>{txn.id.slice(0, 8)}…</Text>
+            </View>
+          </View>
 
           {/* Delete Action */}
           <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
@@ -328,10 +448,61 @@ export default function TransactionDetailScreen() {
         visible={treeVisible}
         categories={categories}
         type={txn.type}
-        selectedCategoryId={selectedCategory?.id}
-        onSelect={(cat) => setSelectedCategory(cat)}
+        selectedCategoryId={txn.category_id}
+        onSelect={handleSelectCategory}
         onClose={() => setTreeVisible(false)}
         onManage={() => router.push('/categories' as any)}
+      />
+
+      <DateTimePickerModal
+        visible={dateTimeVisible}
+        date={txn.date}
+        time={txn.time}
+        timezone={txn.timezone}
+        title="Edit Date & Time"
+        onConfirm={handleConfirmDateTime}
+        onClose={() => setDateTimeVisible(false)}
+      />
+
+      <AccountPickerModal
+        visible={accountPickerMode !== null}
+        title={accountPickerMode === 'to' ? 'Destination Account' : 'Select Account'}
+        accounts={pickerAccounts}
+        selectedAccountId={accountPickerMode === 'to' ? txn.to_account_id : txn.account_id}
+        onSelect={handleSelectAccount}
+        onOpenAccount={(accId) => router.push(`/account/${accId}` as any)}
+        onClose={() => setAccountPickerMode(null)}
+      />
+
+      <FieldEditModal
+        visible={activeField !== null}
+        title={
+          activeField === 'amount'
+            ? 'Edit Amount'
+            : activeField === 'payee'
+              ? 'Edit Payee'
+              : 'Edit Note'
+        }
+        initialValue={
+          activeField === 'amount'
+            ? String(txn.amount)
+            : activeField === 'payee'
+              ? txn.payee || ''
+              : txn.note || ''
+        }
+        placeholder={
+          activeField === 'amount'
+            ? '0.00'
+            : activeField === 'payee'
+              ? 'Payee / Merchant'
+              : 'Optional note...'
+        }
+        prefix={activeField === 'amount' ? txn.currency : undefined}
+        keyboardType={activeField === 'amount' ? 'decimal-pad' : 'default'}
+        multiline={activeField === 'note'}
+        allowClear={activeField === 'payee' || activeField === 'note'}
+        onSave={handleSaveField}
+        onClose={() => setActiveField(null)}
       />
     </SafeAreaView>
   );
@@ -361,7 +532,7 @@ const styles = StyleSheet.create({
   heroCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
-    padding: 24,
+    padding: 22,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E9ECEF',
@@ -373,32 +544,56 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F3F5',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   heroIcon: {
     fontSize: 30,
   },
-  typeBadge: {
+  typeSwitcher: {
+    flexDirection: 'row',
     backgroundColor: '#F1F3F5',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
     borderRadius: 10,
-    marginBottom: 8,
+    padding: 3,
+    marginBottom: 12,
+    gap: 4,
   },
-  typeBadgeText: {
+  typeChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  typeChipActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  typeChipText: {
     fontSize: 11,
+    fontWeight: '600',
+    color: '#6C757D',
+    letterSpacing: 0.5,
+  },
+  typeChipTextActive: {
+    color: '#212529',
     fontWeight: '700',
-    color: '#495057',
-    letterSpacing: 0.6,
+  },
+  heroAmountBtn: {
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 12,
   },
   heroAmount: {
     fontSize: 34,
     fontWeight: '700',
   },
+  tapHint: {
+    fontSize: 11,
+    color: '#ADB5BD',
+    marginTop: 2,
+  },
   heroSubtitle: {
     fontSize: 15,
     color: '#6C757D',
-    marginTop: 4,
+    marginTop: 6,
   },
   card: {
     backgroundColor: '#FFFFFF',
@@ -418,28 +613,61 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#212529',
   },
-  editLink: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#007AFF',
+  cardHint: {
+    fontSize: 12,
+    color: '#868E96',
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 11,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F3F5',
     gap: 12,
   },
+  lastRow: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
+  },
   detailBlock: {
-    paddingVertical: 11,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F3F5',
+  },
+  noteHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   detailLabel: {
     fontSize: 13,
     color: '#6C757D',
+  },
+  valueWithChevron: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    gap: 6,
+  },
+  editableValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  placeholderValue: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#ADB5BD',
+    textAlign: 'right',
+  },
+  rowChevron: {
+    fontSize: 19,
+    color: '#ADB5BD',
+    fontWeight: '600',
   },
   detailValue: {
     fontSize: 14,
@@ -466,72 +694,10 @@ const styles = StyleSheet.create({
     marginTop: 6,
     lineHeight: 20,
   },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#6C757D',
-    textTransform: 'uppercase',
-    marginTop: 12,
-    marginBottom: 6,
-  },
-  pickerBtn: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#F8F9FA',
-    borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderRadius: 12,
-    padding: 12,
-  },
-  pickerBtnText: {
-    fontSize: 15,
-    color: '#212529',
-    fontWeight: '500',
-  },
-  pickerChevron: {
-    fontSize: 15,
-    color: '#6C757D',
-  },
-  input: {
-    backgroundColor: '#F8F9FA',
-    borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 15,
-    color: '#212529',
-  },
-  noteInput: {
-    height: 80,
-    textAlignVertical: 'top',
-  },
-  editActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-  },
-  cancelBtn: {
-    flex: 1,
-    backgroundColor: '#E9ECEF',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  cancelBtnText: {
-    color: '#495057',
-    fontWeight: '600',
-  },
-  saveBtn: {
-    flex: 2,
-    backgroundColor: '#007AFF',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  saveBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+  placeholderNote: {
+    fontSize: 14,
+    color: '#ADB5BD',
+    marginTop: 6,
   },
   deleteBtn: {
     backgroundColor: '#FFEBEE',

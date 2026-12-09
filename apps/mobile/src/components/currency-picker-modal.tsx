@@ -14,6 +14,7 @@ import {
   CurrencyInfo,
   deduceSuggestedCurrencies,
 } from '@/constants/currencies';
+import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 
 interface CurrencyPickerModalProps {
@@ -43,7 +44,8 @@ export function CurrencyPickerModal({
 }: CurrencyPickerModalProps) {
   const [search, setSearch] = useState('');
   const [activeLetter, setActiveLetter] = useState<string | null>(null);
-  const flatListRef = useRef<FlatList<ListRow>>(null);
+  const magnetic = useMagneticScroll<FlatList<ListRow>>();
+  const flatListRef = magnetic.scrollRef;
   const railHeightRef = useRef<number>(1);
   const railTopYRef = useRef<number>(0);
 
@@ -172,10 +174,12 @@ export function CurrencyPickerModal({
       <View style={styles.listArea}>
         <FlatList
           ref={flatListRef}
+          {...magnetic.scrollProps}
           data={rows}
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           style={styles.flatList}
+          contentContainerStyle={{ paddingBottom: magnetic.spacerHeight }}
           getItemLayout={(_data, index) => ({
             length: ROW_HEIGHT,
             offset: ROW_HEIGHT * index,
