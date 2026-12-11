@@ -20,6 +20,7 @@ import { DateTimePickerModal, DateTimeValue } from '@/components/date-time-picke
 import {
   buildCategoryPathMap,
   createTransaction,
+  filterCategoriesByType,
   getCurrentDateString,
   getCurrentTimeString,
   getDefaultCategory,
@@ -46,32 +47,122 @@ import { formatMoney } from '@/utils/format';
 
 const SWIPE_SAVE_THRESHOLD = -80;
 
+/**
+ * Module-level draft state so picked transaction type (e.g. INCOME), category,
+ * account, and typed fields survive tab switches and stack screen navigation
+ * even if Expo Router unmounts/remounts the screen before save.
+ */
+interface AddScreenDraft {
+  initialized: boolean;
+  lastParamAccountId?: string;
+  type: TransactionType;
+  amountStr: string;
+  payee: string;
+  note: string;
+  accountId: string | null;
+  toAccountId: string | null;
+  categoryId: string | null;
+  customDateTime: DateTimeValue | null;
+  guessHint: string | null;
+  accountManuallyPicked: boolean;
+  typeManuallyPicked: boolean;
+  categoryManuallyPicked: boolean;
+}
+
+const INITIAL_DRAFT: AddScreenDraft = {
+  initialized: false,
+  lastParamAccountId: undefined,
+  type: 'expense',
+  amountStr: '',
+  payee: '',
+  note: '',
+  accountId: null,
+  toAccountId: null,
+  categoryId: null,
+  customDateTime: null,
+  guessHint: null,
+  accountManuallyPicked: false,
+  typeManuallyPicked: false,
+  categoryManuallyPicked: false,
+};
+
+let savedDraft: AddScreenDraft = { ...INITIAL_DRAFT };
+
 export default function AddTransactionScreen() {
   const params = useLocalSearchParams<{ accountId?: string }>();
   const amountInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const loc = useLocationSnapshot();
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
-  const [type, setType] = useState<TransactionType>('expense');
-  const [amountStr, setAmountStr] = useState('');
-  const [payee, setPayee] = useState('');
-  const [note, setNote] = useState('');
+  const [type, setTypeState] = useState<TransactionType>(savedDraft.type);
+  const typeRef = useRef<TransactionType>(savedDraft.type);
+
+  const [amountStr, setAmountStrState] = useState(savedDraft.amountStr);
+  const [payee, setPayeeState] = useState(savedDraft.payee);
+  const [note, setNoteState] = useState(savedDraft.note);
 
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
-  const [toAccount, setToAccount] = useState<Account | null>(null);
+  const [selectedAccount, setSelectedAccountState] = useState<Account | null>(null);
+  const selectedAccountRef = useRef<Account | null>(null);
+  const [toAccount, setToAccountState] = useState<Account | null>(null);
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [topCategories, setTopCategories] = useState<Category[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
+  const [selectedCategory, setSelectedCategoryState] = useState<Category | null>(null);
+  const selectedCategoryRef = useRef<Category | null>(null);
+
   const [treeModalVisible, setTreeModalVisible] = useState(false);
-  const [guessHint, setGuessHint] = useState<string | null>(null);
+  const [guessHint, setGuessHintState] = useState<string | null>(savedDraft.guessHint);
   const [locationGuessOn, setLocationGuessOn] = useState(true);
 
-  const accountManuallyPickedRef = useRef(false);
-  const typeManuallyPickedRef = useRef(false);
-  const categoryManuallyPickedRef = useRef(false);
+  const accountManuallyPickedRef = useRef(savedDraft.accountManuallyPicked);
+  const typeManuallyPickedRef = useRef(savedDraft.typeManuallyPicked);
+  const categoryManuallyPickedRef = useRef(savedDraft.categoryManuallyPicked);
   const lastAmountGuessedRef = useRef<string>('');
+  const lastAppliedLocTsRef = useRef<number | null>(null);
+
+  const setType = useCallback((next: TransactionType) => {
+    typeRef.current = next;
+    savedDraft.type = next;
+    setTypeState(next);
+  }, []);
+
+  const setAmountStr = useCallback((next: string) => {
+    savedDraft.amountStr = next;
+    setAmountStrState(next);
+  }, []);
+
+  const setPayee = useCallback((next: string) => {
+    savedDraft.payee = next;
+    setPayeeState(next);
+  }, []);
+
+  const setNote = useCallback((next: string) => {
+    savedDraft.note = next;
+    setNoteState(next);
+  }, []);
+
+  const setSelectedAccount = useCallback((acc: Account | null) => {
+    selectedAccountRef.current = acc;
+    savedDraft.accountId = acc ? acc.id : null;
+    setSelectedAccountState(acc);
+  }, []);
+
+  const setToAccount = useCallback((acc: Account | null) => {
+    savedDraft.toAccountId = acc ? acc.id : null;
+    setToAccountState(acc);
+  }, []);
+
+  const setSelectedCategory = useCallback((cat: Category | null) => {
+    selectedCategoryRef.current = cat;
+    savedDraft.categoryId = cat ? cat.id : null;
+    setSelectedCategoryState(cat);
+  }, []);
+
+  const setGuessHint = useCallback((hint: string | null) => {
+    savedDraft.guessHint = hint;
+    setGuessHintState(hint);
+  }, []);
 
   const swipeX = useRef(new Animated.Value(0)).current;
   const [swipeReady, setSwipeReady] = useState(false);
@@ -81,7 +172,13 @@ export default function AddTransactionScreen() {
     time: getCurrentTimeString(),
     tz: getSystemTimezoneString(),
   });
-  const [customDateTime, setCustomDateTime] = useState<DateTimeValue | null>(null);
+  const [customDateTime, setCustomDateTimeState] = useState<DateTimeValue | null>(
+    savedDraft.customDateTime
+  );
+  const setCustomDateTime = useCallback((val: DateTimeValue | null) => {
+    savedDraft.customDateTime = val;
+    setCustomDateTimeState(val);
+  }, []);
   const [dateTimeModalVisible, setDateTimeModalVisible] = useState(false);
 
   const parsedAmount = useMemo(() => {
@@ -92,6 +189,77 @@ export default function AddTransactionScreen() {
   const hasValidAmountRef = useRef(false);
   hasValidAmountRef.current = parsedAmount !== null;
 
+  /**
+   * Picks best suggested category strictly matching `targetType` for `acc`.
+   */
+  const pickSuggestedCategoryForType = useCallback(
+    (
+      acc: Account | null,
+      targetType: TransactionType,
+      allCats: Category[],
+      preferLocation: boolean
+    ): { category: Category | null; hint: string | null } => {
+      if (targetType === 'transfer') {
+        return { category: null, hint: null };
+      }
+
+      const validForType = filterCategoriesByType(allCats, targetType);
+      const validIds = new Set(validForType.map((c) => c.id));
+
+      const snap = getLocationSnapshot();
+      const locGuessEnabled = isLocationGuessEnabled();
+      if (
+        preferLocation &&
+        locGuessEnabled &&
+        snap.guess &&
+        snap.guess.matchCount >= MIN_LOCATION_GUESS_MATCHES &&
+        snap.guess.type === targetType &&
+        snap.guess.categoryId &&
+        validIds.has(snap.guess.categoryId) &&
+        (!acc || !snap.guess.accountId || snap.guess.accountId === acc.id)
+      ) {
+        const matched = validForType.find((c) => c.id === snap.guess?.categoryId) || null;
+        if (matched) {
+          return {
+            category: matched,
+            hint: `Preset from ${snap.guess.matchCount} nearby (≤${NEARBY_RADIUS_METERS}m)`,
+          };
+        }
+      }
+
+      if (acc) {
+        const accGuess = guessFromAccount(acc.id, targetType);
+        if (accGuess.matchCount > 0 && accGuess.categoryId && validIds.has(accGuess.categoryId)) {
+          const matched = validForType.find((c) => c.id === accGuess.categoryId) || null;
+          if (matched) {
+            return {
+              category: matched,
+              hint: `Typical ${targetType} for ${acc.name}`,
+            };
+          }
+        }
+      }
+
+      const topForType = listTopUsedCategories(targetType, 8);
+      const topUsedWithHistory = topForType.find((c) => (c.usage_count ?? 0) > 0);
+      if (topUsedWithHistory) {
+        return { category: topUsedWithHistory, hint: null };
+      }
+
+      const def = getDefaultCategory(targetType);
+      if (def && validIds.has(def.id)) {
+        return { category: def, hint: null };
+      }
+      const leafFallback = validForType.find((c) => c.parent_id !== null) || validForType[0] || null;
+      return { category: leafFallback, hint: null };
+    },
+    []
+  );
+
+  /**
+   * Stable callback (never depends on `type` state) so changing type never
+   * recreates `loadOnFocus` or re-triggers `useFocusEffect`.
+   */
   const applyAccountAndTypeGuesses = useCallback(
     (
       acc: Account | null,
@@ -109,50 +277,53 @@ export default function AddTransactionScreen() {
           ? snap.guess
           : null;
 
-      let nextType: TransactionType = type;
-      let nextCat: Category | null = null;
-      let hint: string | null = null;
+      let nextType: TransactionType = typeRef.current;
 
-      if (locGuess && (!locGuess.accountId || locGuess.accountId === acc.id)) {
-        if (!typeManuallyPickedRef.current && locGuess.type) {
+      if (!typeManuallyPickedRef.current) {
+        if (locGuess && (!locGuess.accountId || locGuess.accountId === acc.id) && locGuess.type) {
           nextType = locGuess.type;
-        }
-        if (!categoryManuallyPickedRef.current && locGuess.categoryId) {
-          nextCat = allCats.find((c) => c.id === locGuess.categoryId) || null;
-          if (nextCat) {
-            hint = `Preset from ${locGuess.matchCount} nearby (≤${NEARBY_RADIUS_METERS}m)`;
-          }
-        }
-      }
-
-      // Account-based median guess for type (income/expense) and category
-      if (!nextCat || (!typeManuallyPickedRef.current && !locGuess?.type)) {
-        const accGuess = guessFromAccount(acc.id);
-        if (accGuess.matchCount > 0) {
-          if (!typeManuallyPickedRef.current && !locGuess?.type && accGuess.type) {
+        } else {
+          const accGuess = guessFromAccount(acc.id);
+          if (accGuess.matchCount > 0 && accGuess.type) {
             nextType = accGuess.type;
-          }
-          if (!categoryManuallyPickedRef.current && !nextCat && accGuess.categoryId) {
-            const matched = allCats.find((c) => c.id === accGuess.categoryId) || null;
-            if (matched) {
-              nextCat = matched;
-              hint = `Typical for ${acc.name}`;
-            }
+          } else {
+            nextType = 'expense';
           }
         }
       }
 
       setType(nextType);
       setTopCategories(listTopUsedCategories(nextType, 8));
+
       if (!categoryManuallyPickedRef.current) {
-        setSelectedCategory(nextCat || getDefaultCategory(nextType));
+        const { category, hint } = pickSuggestedCategoryForType(
+          acc,
+          nextType,
+          allCats,
+          Boolean(opts?.preferLocation)
+        );
+        setSelectedCategory(category);
         setGuessHint(hint);
+      } else {
+        // Ensure manually picked category still belongs to nextType
+        const validForType = filterCategoriesByType(allCats, nextType);
+        const currentCat = selectedCategoryRef.current;
+        if (!currentCat || !validForType.some((c) => c.id === currentCat.id)) {
+          const { category, hint } = pickSuggestedCategoryForType(
+            acc,
+            nextType,
+            allCats,
+            Boolean(opts?.preferLocation)
+          );
+          setSelectedCategory(category);
+          setGuessHint(hint);
+        }
       }
     },
-    [type]
+    [pickSuggestedCategoryForType, setGuessHint, setSelectedCategory, setType]
   );
 
-  const loadDependencies = useCallback(() => {
+  const syncScreenDataOnFocus = useCallback(() => {
     try {
       const accs = listAccounts();
       setAccounts(accs);
@@ -160,13 +331,67 @@ export default function AddTransactionScreen() {
       const allCats = listCategories();
       setCategories(allCats);
 
-      const snap = getLocationSnapshot();
       const locGuessEnabled = isLocationGuessEnabled();
       setLocationGuessOn(locGuessEnabled);
 
-      const paramAcc = params.accountId
-        ? accs.find((a) => a.id === params.accountId) || null
+      const paramAccountId = params.accountId ? String(params.accountId) : undefined;
+      const routeAccountChanged =
+        Boolean(paramAccountId) && paramAccountId !== savedDraft.lastParamAccountId;
+
+      // Preserve existing draft (including picked INCOME type & category) when navigating back!
+      if (savedDraft.initialized && !routeAccountChanged) {
+        const preservedType = savedDraft.type;
+        setType(preservedType);
+        setTopCategories(listTopUsedCategories(preservedType, 8));
+
+        const existingAcc =
+          (savedDraft.accountId ? accs.find((a) => a.id === savedDraft.accountId) : null) ||
+          getLastActiveAccount() ||
+          (accs[0] ?? null);
+        setSelectedAccount(existingAcc);
+
+        if (preservedType === 'transfer') {
+          const existingTo =
+            (savedDraft.toAccountId ? accs.find((a) => a.id === savedDraft.toAccountId) : null) ||
+            (existingAcc
+              ? accs.find((a) => a.id !== existingAcc.id && a.currency === existingAcc.currency) ||
+                null
+              : null);
+          setToAccount(existingTo);
+        } else {
+          const validCats = filterCategoriesByType(allCats, preservedType);
+          const existingCat = savedDraft.categoryId
+            ? validCats.find((c) => c.id === savedDraft.categoryId) || null
+            : null;
+          if (existingCat) {
+            setSelectedCategory(existingCat);
+          } else {
+            const { category, hint } = pickSuggestedCategoryForType(
+              existingAcc,
+              preservedType,
+              allCats,
+              false
+            );
+            setSelectedCategory(category);
+            setGuessHint(hint);
+          }
+        }
+        return;
+      }
+
+      // Fresh draft initialization (first visit, after saving, or explicit accountId route param)
+      savedDraft.initialized = true;
+      savedDraft.lastParamAccountId = paramAccountId;
+
+      const snap = getLocationSnapshot();
+      const paramAcc = paramAccountId
+        ? accs.find((a) => a.id === paramAccountId) || null
         : null;
+      if (paramAcc) {
+        accountManuallyPickedRef.current = true;
+        savedDraft.accountManuallyPicked = true;
+      }
+
       const hasValidLocGuess =
         locGuessEnabled &&
         Boolean(snap.guess) &&
@@ -176,7 +401,6 @@ export default function AddTransactionScreen() {
           ? accs.find((a) => a.id === snap.guess?.accountId) || null
           : null;
 
-      // Priority: route param -> location guess (>=3 txns in 20m) -> median account -> most recent created
       const medianAcc = !paramAcc && !guessedAcc ? getMedianAccountFromTransactions() : null;
       const resolvedAcc =
         paramAcc ||
@@ -192,12 +416,23 @@ export default function AddTransactionScreen() {
     } catch (e) {
       console.error('Error loading add txn dependencies:', e);
     }
-  }, [applyAccountAndTypeGuesses, params.accountId]);
+  }, [
+    applyAccountAndTypeGuesses,
+    params.accountId,
+    pickSuggestedCategoryForType,
+    setGuessHint,
+    setSelectedAccount,
+    setSelectedCategory,
+    setToAccount,
+    setType,
+  ]);
 
-  // Apply fresh 20m location guess if enabled, >=3 matches, and user hasn't manually overridden yet
+  // Apply fresh 20m location guess ONLY when a new GPS timestamp arrives and user hasn't manually picked type/account
   useEffect(() => {
     const guess = loc.guess;
     if (
+      !loc.updatedAt ||
+      lastAppliedLocTsRef.current === loc.updatedAt ||
       !isLocationGuessEnabled() ||
       !guess ||
       guess.matchCount < MIN_LOCATION_GUESS_MATCHES ||
@@ -206,8 +441,17 @@ export default function AddTransactionScreen() {
     ) {
       return;
     }
+    lastAppliedLocTsRef.current = loc.updatedAt;
 
-    let targetAcc = selectedAccount;
+    if (
+      typeManuallyPickedRef.current &&
+      accountManuallyPickedRef.current &&
+      categoryManuallyPickedRef.current
+    ) {
+      return;
+    }
+
+    let targetAcc = selectedAccountRef.current;
     if (!params.accountId && !accountManuallyPickedRef.current && guess.accountId) {
       const matchAcc = accounts.find((a) => a.id === guess.accountId);
       if (matchAcc) {
@@ -216,7 +460,7 @@ export default function AddTransactionScreen() {
       }
     }
 
-    if (parsedAmount === null && targetAcc) {
+    if (parsedAmount === null && targetAcc && !typeManuallyPickedRef.current) {
       applyAccountAndTypeGuesses(targetAcc, categories, { preferLocation: !params.accountId });
     }
   }, [
@@ -226,11 +470,11 @@ export default function AddTransactionScreen() {
     categories,
     params.accountId,
     parsedAmount,
-    selectedAccount,
     applyAccountAndTypeGuesses,
+    setSelectedAccount,
   ]);
 
-  // Guess category (and type if not manually locked) when an amount is typed
+  // Guess category (strictly respecting locked type!) when an amount is typed
   useEffect(() => {
     if (!selectedAccount || type === 'transfer' || parsedAmount === null) {
       if (parsedAmount === null) {
@@ -238,8 +482,12 @@ export default function AddTransactionScreen() {
       }
       return;
     }
+    if (categoryManuallyPickedRef.current) {
+      return;
+    }
 
-    const key = `${selectedAccount.id}:${parsedAmount.toFixed(2)}`;
+    const modeKey = typeManuallyPickedRef.current ? type : 'auto';
+    const key = `${selectedAccount.id}:${modeKey}:${parsedAmount.toFixed(2)}`;
     if (lastAmountGuessedRef.current === key) return;
     lastAmountGuessedRef.current = key;
 
@@ -250,11 +498,14 @@ export default function AddTransactionScreen() {
     );
 
     if (amtGuess.matchCount > 0 && amtGuess.categoryId) {
-      const matchedCat = categories.find((c) => c.id === amtGuess.categoryId);
+      const effectiveType =
+        !typeManuallyPickedRef.current && amtGuess.type ? amtGuess.type : type;
+      const validCats = filterCategoriesByType(categories, effectiveType);
+      const matchedCat = validCats.find((c) => c.id === amtGuess.categoryId);
       if (matchedCat) {
-        if (!typeManuallyPickedRef.current && amtGuess.type && amtGuess.type !== type) {
-          setType(amtGuess.type);
-          setTopCategories(listTopUsedCategories(amtGuess.type, 8));
+        if (!typeManuallyPickedRef.current && effectiveType !== type) {
+          setType(effectiveType);
+          setTopCategories(listTopUsedCategories(effectiveType, 8));
         }
         setSelectedCategory(matchedCat);
         setGuessHint(
@@ -262,16 +513,12 @@ export default function AddTransactionScreen() {
         );
       }
     }
-  }, [parsedAmount, selectedAccount, categories, type]);
+  }, [parsedAmount, selectedAccount, categories, type, setGuessHint, setSelectedCategory, setType]);
 
-  // Reload data and automatically open decimal numpad on every screen focus
+  // Refresh lists on focus WITHOUT wiping user's draft / picked INCOME type, and auto-open numpad
   useFocusEffect(
     useCallback(() => {
-      accountManuallyPickedRef.current = false;
-      typeManuallyPickedRef.current = false;
-      categoryManuallyPickedRef.current = false;
-      lastAmountGuessedRef.current = '';
-      loadDependencies();
+      syncScreenDataOnFocus();
 
       const snap = getLocationSnapshot();
       if (!snap.updatedAt || Date.now() - snap.updatedAt > 30000) {
@@ -289,7 +536,7 @@ export default function AddTransactionScreen() {
         cancelAnimationFrame(rafId);
         if (focusTimeout) clearTimeout(focusTimeout);
       };
-    }, [loadDependencies])
+    }, [syncScreenDataOnFocus])
   );
 
   useEffect(() => {
@@ -305,12 +552,13 @@ export default function AddTransactionScreen() {
 
   const handleSelectAccount = (acc: Account) => {
     accountManuallyPickedRef.current = true;
-    typeManuallyPickedRef.current = false;
+    savedDraft.accountManuallyPicked = true;
     categoryManuallyPickedRef.current = false;
+    savedDraft.categoryManuallyPicked = false;
     lastAmountGuessedRef.current = '';
     setSelectedAccount(acc);
 
-    if (type === 'transfer') {
+    if (typeRef.current === 'transfer') {
       const nextTarget = accounts.find(
         (a) => a.id !== acc.id && a.currency === acc.currency
       );
@@ -318,35 +566,57 @@ export default function AddTransactionScreen() {
       return;
     }
 
-    // Re-guess type & category from median transaction on newly chosen account
+    // Re-guess category (and type only if user didn't explicitly pick type!)
     applyAccountAndTypeGuesses(acc, categories, { preferLocation: false });
   };
 
   const handleTypeChange = (newType: TransactionType) => {
     typeManuallyPickedRef.current = true;
+    savedDraft.typeManuallyPicked = true;
     categoryManuallyPickedRef.current = false;
+    savedDraft.categoryManuallyPicked = false;
+    lastAmountGuessedRef.current = '';
+
     setType(newType);
-    setGuessHint(null);
+    const freshCats = categories.length > 0 ? categories : listCategories();
+    if (categories.length === 0 && freshCats.length > 0) {
+      setCategories(freshCats);
+    }
     setTopCategories(listTopUsedCategories(newType, 8));
 
-    if (newType === 'transfer' && selectedAccount) {
-      const otherSameCurrency = accounts.find(
-        (a) => a.id !== selectedAccount.id && a.currency === selectedAccount.currency
-      );
-      setToAccount(otherSameCurrency || null);
+    if (newType === 'transfer') {
+      setGuessHint(null);
+      if (selectedAccount) {
+        const otherSameCurrency = accounts.find(
+          (a) => a.id !== selectedAccount.id && a.currency === selectedAccount.currency
+        );
+        setToAccount(otherSameCurrency || null);
+      }
       return;
     }
 
-    const snap = getLocationSnapshot();
-    const guessedCat =
-      isLocationGuessEnabled() &&
-      (snap.guess?.matchCount ?? 0) >= MIN_LOCATION_GUESS_MATCHES &&
-      snap.guess?.type === newType &&
-      snap.guess?.categoryId
-        ? categories.find((c) => c.id === snap.guess?.categoryId) || null
-        : null;
-    setSelectedCategory(guessedCat || getDefaultCategory(newType));
+    const { category, hint } = pickSuggestedCategoryForType(
+      selectedAccount,
+      newType,
+      freshCats,
+      true
+    );
+    setSelectedCategory(category);
+    setGuessHint(hint);
   };
+
+  const resetDraftAfterSave = useCallback(() => {
+    savedDraft = { ...INITIAL_DRAFT };
+    accountManuallyPickedRef.current = false;
+    typeManuallyPickedRef.current = false;
+    categoryManuallyPickedRef.current = false;
+    lastAmountGuessedRef.current = '';
+    setAmountStr('');
+    setPayee('');
+    setNote('');
+    setCustomDateTime(null);
+    setGuessHint(null);
+  }, [setAmountStr, setCustomDateTime, setGuessHint, setNote, setPayee]);
 
   const handleSave = useCallback(() => {
     const normalized = amountStr.replace(',', '.');
@@ -399,20 +669,22 @@ export default function AddTransactionScreen() {
         longitude: snap.longitude,
       });
 
-      setAmountStr('');
-      setPayee('');
-      setNote('');
-      setCustomDateTime(null);
-      setGuessHint(null);
-      accountManuallyPickedRef.current = false;
-      typeManuallyPickedRef.current = false;
-      categoryManuallyPickedRef.current = false;
-      lastAmountGuessedRef.current = '';
+      resetDraftAfterSave();
       router.replace('/' as any);
     } catch (e: any) {
       Alert.alert('Error Saving Transaction', e.message || 'Unknown error');
     }
-  }, [amountStr, customDateTime, note, payee, selectedAccount, selectedCategory, toAccount, type]);
+  }, [
+    amountStr,
+    customDateTime,
+    note,
+    payee,
+    resetDraftAfterSave,
+    selectedAccount,
+    selectedCategory,
+    toAccount,
+    type,
+  ]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -458,13 +730,22 @@ export default function AddTransactionScreen() {
 
   const categoryPathMap = useMemo(() => buildCategoryPathMap(categories), [categories]);
 
+  const validCategoriesForType = useMemo(
+    () => filterCategoriesByType(categories, type),
+    [categories, type]
+  );
+
   const quickCategories = useMemo(() => {
-    if (!selectedCategory) return topCategories;
-    if (topCategories.some((c) => c.id === selectedCategory.id)) {
-      return topCategories;
+    const validIds = new Set(validCategoriesForType.map((c) => c.id));
+    const base = topCategories.filter((c) => validIds.size === 0 || validIds.has(c.id));
+    if (!selectedCategory || (validIds.size > 0 && !validIds.has(selectedCategory.id))) {
+      return base;
     }
-    return [selectedCategory, ...topCategories];
-  }, [topCategories, selectedCategory]);
+    if (base.some((c) => c.id === selectedCategory.id)) {
+      return base;
+    }
+    return [selectedCategory, ...base];
+  }, [topCategories, selectedCategory, validCategoriesForType]);
 
   const transferTargets = useMemo(() => {
     if (!selectedAccount) return [];
@@ -513,24 +794,45 @@ export default function AddTransactionScreen() {
           {/* Header */}
           <View style={styles.topBar}>
             <Text style={styles.screenTitle}>Add Transaction</Text>
-            <TouchableOpacity
-              activeOpacity={0.75}
-              style={[
-                styles.timestampBadge,
-                customDateTime && styles.timestampBadgeCustom,
-              ]}
-              onPress={() => setDateTimeModalVisible(true)}>
-              <Text
+            <View style={styles.topBarRight}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={styles.recurringShortcutBtn}
+                onPress={() =>
+                  router.push({
+                    pathname: '/recurring',
+                    params: {
+                      prefillType: type,
+                      prefillAmount: parsedAmount ? String(parsedAmount) : '',
+                      prefillAccountId: selectedAccount?.id || '',
+                      prefillToAccountId: toAccount?.id || '',
+                      prefillCategoryId: selectedCategory?.id || '',
+                      prefillPayee: payee.trim(),
+                      prefillNote: note.trim(),
+                    },
+                  } as any)
+                }>
+                <Text style={styles.recurringShortcutText}>↻ Recurring</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.75}
                 style={[
-                  styles.timestampText,
-                  customDateTime && styles.timestampTextCustom,
-                ]}>
-                {customDateTime
-                  ? `${customDateTime.date} ${customDateTime.time.slice(0, 5)}`
-                  : `${currentTime.date} ${currentTime.time.slice(0, 5)}`}{' '}
-                ▾
-              </Text>
-            </TouchableOpacity>
+                  styles.timestampBadge,
+                  customDateTime && styles.timestampBadgeCustom,
+                ]}
+                onPress={() => setDateTimeModalVisible(true)}>
+                <Text
+                  style={[
+                    styles.timestampText,
+                    customDateTime && styles.timestampTextCustom,
+                  ]}>
+                  {customDateTime
+                    ? `${customDateTime.date} ${customDateTime.time.slice(0, 5)}`
+                    : `${currentTime.date} ${currentTime.time.slice(0, 5)}`}{' '}
+                  ▾
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* GPS Pill — Tap opens 3 km Spending Map */}
@@ -673,7 +975,9 @@ export default function AddTransactionScreen() {
           ) : (
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionLabel}>Top Categories</Text>
+                <Text style={styles.sectionLabel}>
+                  {type === 'income' ? 'Income Categories' : 'Top Categories'}
+                </Text>
                 {guessHint ? (
                   <Text style={styles.guessBadge} numberOfLines={1}>
                     {guessHint}
@@ -685,7 +989,7 @@ export default function AddTransactionScreen() {
                 )}
               </View>
 
-              {/* Quick Horizontal List: Top Used Categories */}
+              {/* Quick Horizontal List: Top Used Categories for Active Type */}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -697,6 +1001,7 @@ export default function AddTransactionScreen() {
                     style={[styles.chip, selectedCategory?.id === cat.id && styles.chipActive]}
                     onPress={() => {
                       categoryManuallyPickedRef.current = true;
+                      savedDraft.categoryManuallyPicked = true;
                       setSelectedCategory(cat);
                       setGuessHint(null);
                     }}>
@@ -717,7 +1022,9 @@ export default function AddTransactionScreen() {
                 style={styles.treePickerBtn}
                 onPress={() => setTreeModalVisible(true)}>
                 <View style={styles.treePickerLeft}>
-                  <Text style={styles.treePickerTitle}>Choose from category tree</Text>
+                  <Text style={styles.treePickerTitle}>
+                    Choose from {type === 'income' ? 'income' : 'category'} tree
+                  </Text>
                   <Text style={styles.treePickerPath} numberOfLines={1}>
                     {selectedCategory?.icon || '📦'} {selectedCategoryPath}
                   </Text>
@@ -732,7 +1039,9 @@ export default function AddTransactionScreen() {
             <Text style={styles.sectionLabel}>Payee / Merchant</Text>
             <TextInput
               style={styles.textInput}
-              placeholder="e.g. Starbucks, Uber, Apple"
+              placeholder={
+                type === 'income' ? 'e.g. Employer, Client, Dividend' : 'e.g. Starbucks, Uber, Apple'
+              }
               placeholderTextColor="#ADB5BD"
               value={payee}
               onChangeText={setPayee}
@@ -766,6 +1075,7 @@ export default function AddTransactionScreen() {
         selectedCategoryId={selectedCategory?.id}
         onSelect={(cat) => {
           categoryManuallyPickedRef.current = true;
+          savedDraft.categoryManuallyPicked = true;
           setSelectedCategory(cat);
           setGuessHint(null);
         }}
@@ -804,16 +1114,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
+    gap: 8,
+  },
+  topBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   screenTitle: {
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '700',
     color: '#212529',
+  },
+  recurringShortcutBtn: {
+    backgroundColor: '#E7F1FF',
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+  },
+  recurringShortcutText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
   },
   timestampBadge: {
     backgroundColor: '#E9ECEF',
     paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     borderRadius: 10,
   },
   timestampBadgeCustom: {

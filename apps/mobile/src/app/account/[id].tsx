@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
+import { EmojiPicker } from '@/components/emoji-picker';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
 import { getAccount, listTransactions, updateAccount } from '@/db/repo';
@@ -304,11 +305,7 @@ export default function AccountDetailScreen() {
           />
 
           <Text style={styles.fieldLabel}>Icon</Text>
-          <TextInput
-            style={[styles.input, styles.iconInput]}
-            value={icon}
-            onChangeText={setIcon}
-          />
+          <EmojiPicker value={icon} onChange={setIcon} />
 
           <Text style={styles.fieldLabel}>Note</Text>
           <TextInput

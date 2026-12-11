@@ -21,6 +21,24 @@ export {
   isIncomeCategory,
 } from './categories';
 export type { CategoryTreeNode } from './categories';
+export {
+  addCalendarDays,
+  advanceRecurringDate,
+  isRecurringOccurrenceDueNow,
+  getRecurringTransaction,
+  listRecurringTransactions,
+  listRecurringSeriesHistory,
+  createRecurringTransaction,
+  updateRecurringTransaction,
+  deleteRecurringTransaction,
+  processAutoSubmitRecurring,
+  listPendingApprovalRecurring,
+  approveRecurringOccurrence,
+  skipRecurringOccurrence,
+  shiftNextAndKeepSchedule,
+  shiftNextAndAlterSchedule,
+  formatRecurrenceSummary,
+} from './recurring';
 
 export function getSystemTimezoneString(): string {
   const offsetMinutes = -new Date().getTimezoneOffset();
@@ -676,7 +694,10 @@ export function guessDefaultsFromLocation(
   };
 }
 
-export function guessFromAccount(accountId: string): AccountGuess {
+export function guessFromAccount(
+  accountId: string,
+  preferredType?: TransactionType
+): AccountGuess {
   const db = getDatabase();
   const rows = db.getAllSync<any>(
     `SELECT
@@ -694,6 +715,22 @@ export function guessFromAccount(accountId: string): AccountGuess {
 
   if (rows.length === 0) {
     return { type: null, categoryId: null, matchCount: 0 };
+  }
+
+  if (preferredType === 'expense' || preferredType === 'income') {
+    const typedRows = rows.filter((r) => r.type === preferredType);
+    if (typedRows.length === 0) {
+      return { type: preferredType, categoryId: null, matchCount: 0 };
+    }
+    const categoryItems = typedRows
+      .filter((r) => r.category_id && !r.category_archived)
+      .map((r) => ({ id: String(r.category_id), timestamp: Number(r.timestamp_unix || 0) }));
+    const guessedCategoryId = pickTypicalId(categoryItems);
+    return {
+      type: preferredType,
+      categoryId: guessedCategoryId,
+      matchCount: typedRows.length,
+    };
   }
 
   const typeItems = rows.map((r) => ({
@@ -742,10 +779,28 @@ export function guessCategoryByAmount(
     return { type: null, categoryId: null, categoryName: null, matchCount: 0 };
   }
 
-  const typeFiltered = preferredType
-    ? rows.filter((r) => r.type === preferredType)
-    : rows;
-  const pool = typeFiltered.length > 0 ? typeFiltered : rows;
+  if (preferredType) {
+    const typeFiltered = rows.filter((r) => r.type === preferredType);
+    if (typeFiltered.length === 0) {
+      return { type: preferredType, categoryId: null, categoryName: null, matchCount: 0 };
+    }
+    const categoryItems = typeFiltered.map((r) => ({
+      id: String(r.category_id),
+      timestamp: Number(r.timestamp_unix || 0),
+    }));
+    const guessedCategoryId = pickTypicalId(categoryItems);
+    const match = guessedCategoryId
+      ? typeFiltered.find((r) => String(r.category_id) === guessedCategoryId)
+      : null;
+    return {
+      type: preferredType,
+      categoryId: guessedCategoryId,
+      categoryName: match?.category_name || null,
+      matchCount: typeFiltered.length,
+    };
+  }
+
+  const pool = rows;
 
   const typeItems = pool.map((r) => ({
     id: String(r.type),

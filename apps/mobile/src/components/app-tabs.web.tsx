@@ -1,3 +1,4 @@
+import { Image, ImageSource } from 'expo-image';
 import {
   Tabs,
   TabList,
@@ -19,19 +20,19 @@ export default function AppTabs() {
       <TabList asChild>
         <CustomTabList>
           <TabTrigger name="feed" href="/" asChild>
-            <TabButton>Feed</TabButton>
+            <TabButton icon={require('@/assets/images/tabIcons/feed.png')}>Feed</TabButton>
           </TabTrigger>
           <TabTrigger name="add" href="/add" asChild>
-            <TabButton>+ Add</TabButton>
+            <TabButton icon={require('@/assets/images/tabIcons/add.png')}>Add</TabButton>
           </TabTrigger>
           <TabTrigger name="accounts" href="/accounts" asChild>
-            <TabButton>Accounts</TabButton>
+            <TabButton icon={require('@/assets/images/tabIcons/accounts.png')}>Accounts</TabButton>
           </TabTrigger>
           <TabTrigger name="categories" href="/categories" asChild>
-            <TabButton>Categories</TabButton>
+            <TabButton icon={require('@/assets/images/tabIcons/categories.png')}>Categories</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
-            <TabButton>Settings</TabButton>
+            <TabButton icon={require('@/assets/images/tabIcons/settings.png')}>Settings</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>
@@ -39,12 +40,27 @@ export default function AppTabs() {
   );
 }
 
-export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+export function TabButton({
+  children,
+  isFocused,
+  icon,
+  ...props
+}: TabTriggerSlotProps & { icon?: ImageSource | number }) {
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+
   return (
     <Pressable {...(props as any)} style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
+        {icon && (
+          <Image
+            source={icon}
+            style={styles.tabIcon}
+            tintColor={isFocused ? colors.text : colors.textSecondary}
+          />
+        )}
         <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
           {children}
         </ThemedText>
@@ -97,9 +113,16 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   tabButtonView: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingVertical: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     borderRadius: 18,
+  },
+  tabIcon: {
+    width: 16,
+    height: 16,
   },
   pressed: {
     opacity: 0.7,

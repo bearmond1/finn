@@ -21,11 +21,12 @@ import {
   createCategory,
   deleteCategory,
   filterCategoriesByType,
+  isIncomeCategory,
   isProtectedCategory,
   listCategories,
   updateCategory,
 } from '@/db/categories';
-import { Category } from '@/db/types';
+import { Category, CategoryKind } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 
 type FilterMode = 'all' | 'expense' | 'income';
@@ -45,6 +46,7 @@ export default function CategoriesScreen() {
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [name, setName] = useState('');
+  const [kind, setKind] = useState<CategoryKind>('expense');
   const [parentId, setParentId] = useState<string | null>(null);
   const [icon, setIcon] = useState('🏷️');
   const [color, setColor] = useState('#2196F3');
@@ -94,18 +96,44 @@ export default function CategoriesScreen() {
     return categories.filter((c) => !excluded.has(c.id));
   }, [categories, editingCategory]);
 
+  const typedParentOptions = useMemo(
+    () => filterCategoriesByType(parentOptions, kind),
+    [parentOptions, kind]
+  );
+
   const openCreateModal = (presetParentId: string | null = null) => {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    let nextKind: CategoryKind = filterMode === 'income' ? 'income' : 'expense';
+    let resolvedParentId = presetParentId;
+
+    if (presetParentId) {
+      const parentCat = byId.get(presetParentId);
+      if (parentCat) {
+        nextKind = isIncomeCategory(parentCat, byId) ? 'income' : 'expense';
+      }
+    } else if (filterMode === 'income') {
+      const incomeRoot = categories.find(
+        (c) => !c.parent_id && c.name.trim().toLowerCase() === 'income'
+      );
+      if (incomeRoot) {
+        resolvedParentId = incomeRoot.id;
+      }
+    }
+
     setEditingCategory(null);
     setName('');
-    setParentId(presetParentId);
-    setIcon('🏷️');
-    setColor('#2196F3');
+    setKind(nextKind);
+    setParentId(resolvedParentId);
+    setIcon(nextKind === 'income' ? '💰' : '🏷️');
+    setColor(nextKind === 'income' ? '#4CAF50' : '#2196F3');
     setEditorVisible(true);
   };
 
   const openEditModal = (cat: Category) => {
+    const byId = new Map(categories.map((c) => [c.id, c]));
     setEditingCategory(cat);
     setName(cat.name);
+    setKind(isIncomeCategory(cat, byId) ? 'income' : 'expense');
     setParentId(cat.parent_id || null);
     setIcon(cat.icon || '📦');
     setColor(cat.color || '#607D8B');
@@ -126,6 +154,7 @@ export default function CategoriesScreen() {
           parent_id: parentId,
           icon: icon.trim() || '📦',
           color,
+          kind,
         });
       } else {
         createCategory({
@@ -133,6 +162,7 @@ export default function CategoriesScreen() {
           parent_id: parentId,
           icon: icon.trim() || '🏷️',
           color,
+          kind,
         });
       }
       setEditorVisible(false);
@@ -294,6 +324,32 @@ export default function CategoriesScreen() {
               onChangeText={setName}
             />
 
+            <Text style={styles.fieldLabel}>Category Type</Text>
+            <View style={styles.kindSwitchRow}>
+              {(['expense', 'income'] as CategoryKind[]).map((k) => (
+                <TouchableOpacity
+                  key={k}
+                  style={[styles.kindBtn, kind === k && styles.kindBtnActive]}
+                  onPress={() => {
+                    setKind(k);
+                    if (parentId) {
+                      const valid = filterCategoriesByType(parentOptions, k);
+                      if (!valid.some((c) => c.id === parentId)) {
+                        const incomeRoot =
+                          k === 'income'
+                            ? valid.find((c) => !c.parent_id && c.name.toLowerCase() === 'income')
+                            : null;
+                        setParentId(incomeRoot ? incomeRoot.id : null);
+                      }
+                    }
+                  }}>
+                  <Text style={[styles.kindBtnText, kind === k && styles.kindBtnTextActive]}>
+                    {k === 'income' ? 'Income' : 'Expense'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <Text style={styles.fieldLabel}>Parent Category</Text>
             <ScrollView
               horizontal
@@ -311,7 +367,7 @@ export default function CategoriesScreen() {
                   None (Root)
                 </Text>
               </TouchableOpacity>
-              {parentOptions.map((opt) => (
+              {typedParentOptions.map((opt) => (
                 <TouchableOpacity
                   key={opt.id}
                   style={[
@@ -550,6 +606,30 @@ const styles = StyleSheet.create({
   parentRow: {
     gap: 8,
     paddingVertical: 2,
+  },
+  kindSwitchRow: {
+    flexDirection: 'row',
+    backgroundColor: '#E9ECEF',
+    borderRadius: 12,
+    padding: 3,
+    gap: 4,
+  },
+  kindBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  kindBtnActive: {
+    backgroundColor: '#212529',
+  },
+  kindBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#495057',
+  },
+  kindBtnTextActive: {
+    color: '#FFFFFF',
   },
   parentChip: {
     paddingVertical: 7,

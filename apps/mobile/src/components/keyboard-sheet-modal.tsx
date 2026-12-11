@@ -19,6 +19,7 @@ interface KeyboardSheetModalProps {
   children: React.ReactNode;
   sheetStyle?: StyleProp<ViewStyle>;
   maxHeightRatio?: number;
+  fillHeight?: boolean;
 }
 
 /**
@@ -32,6 +33,7 @@ export function KeyboardSheetModal({
   children,
   sheetStyle,
   maxHeightRatio = 0.88,
+  fillHeight = false,
 }: KeyboardSheetModalProps) {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [windowHeight, setWindowHeight] = useState(Dimensions.get('window').height);
@@ -96,7 +98,13 @@ export function KeyboardSheetModal({
             }
           }}
         />
-        <View style={[styles.sheet, { maxHeight: availableHeight }, sheetStyle]}>
+        <View
+          style={[
+            styles.sheet,
+            { maxHeight: availableHeight },
+            fillHeight ? { minHeight: availableHeight } : null,
+            sheetStyle,
+          ]}>
           {children}
         </View>
       </KeyboardAvoidingView>

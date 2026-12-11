@@ -28,6 +28,8 @@ interface DateTimePickerModalProps {
   time?: string | null;
   timezone?: string | null;
   title?: string;
+  mode?: 'datetime' | 'date' | 'time';
+  futurePresets?: boolean;
   showResetToNow?: boolean;
   onConfirm: (value: DateTimeValue) => void;
   onResetToNow?: () => void;
@@ -80,6 +82,8 @@ export function DateTimePickerModal({
   time,
   timezone,
   title = 'Date & Time',
+  mode = 'datetime',
+  futurePresets = false,
   showResetToNow = false,
   onConfirm,
   onResetToNow,
@@ -196,151 +200,187 @@ export function DateTimePickerModal({
       </View>
 
       <MagneticModalScrollView>
-        {/* Quick Presets */}
-        <View style={styles.presetRow}>
-          <TouchableOpacity
-            style={styles.presetChip}
-            onPress={() => {
-              if (showResetToNow && onResetToNow) {
-                onResetToNow();
-                onClose();
-              } else {
-                applyPresetDate(0, true);
-              }
-            }}>
-            <Text style={styles.presetText}>Now</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.presetChip} onPress={() => applyPresetDate(0, false)}>
-            <Text style={styles.presetText}>Today</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.presetChip} onPress={() => applyPresetDate(1, false)}>
-            <Text style={styles.presetText}>Yesterday</Text>
-          </TouchableOpacity>
-        </View>
+        {mode !== 'time' && (
+          <>
+            {/* Quick Presets */}
+            <View style={styles.presetRow}>
+              {futurePresets ? (
+                <>
+                  <TouchableOpacity
+                    style={styles.presetChip}
+                    onPress={() => applyPresetDate(0, false)}>
+                    <Text style={styles.presetText}>Today</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.presetChip}
+                    onPress={() => applyPresetDate(-1, false)}>
+                    <Text style={styles.presetText}>Tomorrow</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.presetChip}
+                    onPress={() => applyPresetDate(-7, false)}>
+                    <Text style={styles.presetText}>+1 Week</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  {mode === 'datetime' && (
+                    <TouchableOpacity
+                      style={styles.presetChip}
+                      onPress={() => {
+                        if (showResetToNow && onResetToNow) {
+                          onResetToNow();
+                          onClose();
+                        } else {
+                          applyPresetDate(0, true);
+                        }
+                      }}>
+                      <Text style={styles.presetText}>Now</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={styles.presetChip}
+                    onPress={() => applyPresetDate(0, false)}>
+                    <Text style={styles.presetText}>Today</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.presetChip}
+                    onPress={() => applyPresetDate(1, false)}>
+                    <Text style={styles.presetText}>Yesterday</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
 
-        {/* Calendar Month Navigation */}
-        <View style={styles.monthBar}>
-          <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(-1)}>
-            <Text style={styles.navBtnText}>‹</Text>
-          </TouchableOpacity>
-          <Text style={styles.monthTitle}>
-            {MONTHS[viewMonth - 1]} {viewYear}
-          </Text>
-          <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(1)}>
-            <Text style={styles.navBtnText}>›</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Weekday Headers */}
-        <View style={styles.weekRow}>
-          {WEEKDAYS.map((wd) => (
-            <Text key={wd} style={styles.weekLabel}>
-              {wd}
-            </Text>
-          ))}
-        </View>
-
-        {/* Days Grid */}
-        <View style={styles.daysGrid}>
-          {calendarCells.map((day, idx) => {
-            if (day === null) {
-              return <View key={`empty-${idx}`} style={styles.dayCell} />;
-            }
-            const cellDate = formatDateParts(viewYear, viewMonth, day);
-            const isSelected = cellDate === selectedDate;
-            const isToday = cellDate === todayStr;
-            return (
-              <TouchableOpacity
-                key={cellDate}
-                style={[
-                  styles.dayCell,
-                  isToday && !isSelected && styles.dayCellToday,
-                  isSelected && styles.dayCellSelected,
-                ]}
-                onPress={() => setSelectedDate(cellDate)}>
-                <Text
-                  style={[
-                    styles.dayText,
-                    isToday && !isSelected && styles.dayTextToday,
-                    isSelected && styles.dayTextSelected,
-                  ]}>
-                  {day}
-                </Text>
+            {/* Calendar Month Navigation */}
+            <View style={styles.monthBar}>
+              <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(-1)}>
+                <Text style={styles.navBtnText}>‹</Text>
               </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Time Controls */}
-        <Text style={styles.sectionLabel}>Time (24-hour)</Text>
-        <View style={styles.timeRow}>
-          <View style={styles.timeUnit}>
-            <TouchableOpacity style={styles.stepBtn} onPress={() => stepHour(-1)}>
-              <Text style={styles.stepBtnText}>−</Text>
-            </TouchableOpacity>
-            <TextInput
-              style={styles.timeInput}
-              keyboardType="number-pad"
-              maxLength={2}
-              value={hourStr}
-              onChangeText={(txt) => {
-                setHourStr(txt.replace(/\D/g, '').slice(0, 2));
-                setSecond(0);
-              }}
-              onBlur={() => setHourStr(pad2(clampHour(hourStr)))}
-              selectTextOnFocus
-            />
-            <TouchableOpacity style={styles.stepBtn} onPress={() => stepHour(1)}>
-              <Text style={styles.stepBtnText}>+</Text>
-            </TouchableOpacity>
-            <Text style={styles.unitCaption}>Hour</Text>
-          </View>
-
-          <Text style={styles.timeColon}>:</Text>
-
-          <View style={styles.timeUnit}>
-            <TouchableOpacity style={styles.stepBtn} onPress={() => stepMinute(-5)}>
-              <Text style={styles.stepBtnText}>−</Text>
-            </TouchableOpacity>
-            <TextInput
-              style={styles.timeInput}
-              keyboardType="number-pad"
-              maxLength={2}
-              value={minuteStr}
-              onChangeText={(txt) => {
-                setMinuteStr(txt.replace(/\D/g, '').slice(0, 2));
-                setSecond(0);
-              }}
-              onBlur={() => setMinuteStr(pad2(clampMinute(minuteStr)))}
-              selectTextOnFocus
-            />
-            <TouchableOpacity style={styles.stepBtn} onPress={() => stepMinute(5)}>
-              <Text style={styles.stepBtnText}>+</Text>
-            </TouchableOpacity>
-            <Text style={styles.unitCaption}>Min</Text>
-          </View>
-        </View>
-
-        {/* Quick Minute Presets */}
-        <View style={styles.minuteChipRow}>
-          {['00', '15', '30', '45'].map((mm) => (
-            <TouchableOpacity
-              key={mm}
-              style={[styles.minuteChip, minuteStr === mm && styles.minuteChipActive]}
-              onPress={() => {
-                setMinuteStr(mm);
-                setSecond(0);
-              }}>
-              <Text
-                style={[
-                  styles.minuteChipText,
-                  minuteStr === mm && styles.minuteChipTextActive,
-                ]}>
-                :{mm}
+              <Text style={styles.monthTitle}>
+                {MONTHS[viewMonth - 1]} {viewYear}
               </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+              <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(1)}>
+                <Text style={styles.navBtnText}>›</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Weekday Headers */}
+            <View style={styles.weekRow}>
+              {WEEKDAYS.map((wd) => (
+                <Text key={wd} style={styles.weekLabel}>
+                  {wd}
+                </Text>
+              ))}
+            </View>
+
+            {/* Days Grid */}
+            <View style={styles.daysGrid}>
+              {calendarCells.map((day, idx) => {
+                if (day === null) {
+                  return <View key={`empty-${idx}`} style={styles.dayCell} />;
+                }
+                const cellDate = formatDateParts(viewYear, viewMonth, day);
+                const isSelected = cellDate === selectedDate;
+                const isToday = cellDate === todayStr;
+                return (
+                  <TouchableOpacity
+                    key={cellDate}
+                    style={[
+                      styles.dayCell,
+                      isToday && !isSelected && styles.dayCellToday,
+                      isSelected && styles.dayCellSelected,
+                    ]}
+                    onPress={() => setSelectedDate(cellDate)}>
+                    <Text
+                      style={[
+                        styles.dayText,
+                        isToday && !isSelected && styles.dayTextToday,
+                        isSelected && styles.dayTextSelected,
+                      ]}>
+                      {day}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+
+        {mode !== 'date' && (
+          <>
+            {/* Time Controls */}
+            <Text style={styles.sectionLabel}>Time (24-hour)</Text>
+            <View style={styles.timeRow}>
+              <View style={styles.timeUnit}>
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepHour(-1)}>
+                  <Text style={styles.stepBtnText}>−</Text>
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.timeInput}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  value={hourStr}
+                  onChangeText={(txt) => {
+                    setHourStr(txt.replace(/\D/g, '').slice(0, 2));
+                    setSecond(0);
+                  }}
+                  onBlur={() => setHourStr(pad2(clampHour(hourStr)))}
+                  selectTextOnFocus
+                />
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepHour(1)}>
+                  <Text style={styles.stepBtnText}>+</Text>
+                </TouchableOpacity>
+                <Text style={styles.unitCaption}>Hour</Text>
+              </View>
+
+              <Text style={styles.timeColon}>:</Text>
+
+              <View style={styles.timeUnit}>
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepMinute(-5)}>
+                  <Text style={styles.stepBtnText}>−</Text>
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.timeInput}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  value={minuteStr}
+                  onChangeText={(txt) => {
+                    setMinuteStr(txt.replace(/\D/g, '').slice(0, 2));
+                    setSecond(0);
+                  }}
+                  onBlur={() => setMinuteStr(pad2(clampMinute(minuteStr)))}
+                  selectTextOnFocus
+                />
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepMinute(5)}>
+                  <Text style={styles.stepBtnText}>+</Text>
+                </TouchableOpacity>
+                <Text style={styles.unitCaption}>Min</Text>
+              </View>
+            </View>
+
+            {/* Quick Minute Presets */}
+            <View style={styles.minuteChipRow}>
+              {['00', '15', '30', '45'].map((mm) => (
+                <TouchableOpacity
+                  key={mm}
+                  style={[styles.minuteChip, minuteStr === mm && styles.minuteChipActive]}
+                  onPress={() => {
+                    setMinuteStr(mm);
+                    setSecond(0);
+                  }}>
+                  <Text
+                    style={[
+                      styles.minuteChipText,
+                      minuteStr === mm && styles.minuteChipTextActive,
+                    ]}>
+                    :{mm}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
 
         {/* Actions */}
         <View style={styles.actions}>

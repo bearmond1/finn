@@ -1,5 +1,5 @@
 import { createFinnClient } from '@finn/api-client';
-import { getDatabase, generateUUID } from '../db/sqlite';
+import { backfillAndEnsureIncomeCategories, getDatabase, generateUUID } from '../db/sqlite';
 import { SyncMeta } from '../db/types';
 
 export function getSyncMeta(): SyncMeta {
@@ -246,6 +246,7 @@ export async function runSync(force = false): Promise<SyncResult> {
       ]
     );
   }
+  backfillAndEnsureIncomeCategories(db);
 
   // Upsert transactions
   for (const t of pulledData.transactions || []) {

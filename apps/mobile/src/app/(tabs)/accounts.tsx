@@ -176,79 +176,90 @@ export default function AccountsScreen() {
           )}
         />
 
-        {/* Keyboard-Safe Create Account Modal */}
+        {/* Keyboard-Safe Create Account Modal — Extended Single-Screen Height */}
         <KeyboardSheetModal
           visible={modalVisible}
           onClose={() => setModalVisible(false)}
-          maxHeightRatio={0.86}>
-          <Text style={styles.modalTitle}>New Account</Text>
+          maxHeightRatio={0.95}
+          fillHeight
+          sheetStyle={styles.createAccountSheet}>
+          <View style={styles.modalHeaderRow}>
+            <Text style={styles.modalTitle}>New Account</Text>
+            <TouchableOpacity
+              onPress={() => setModalVisible(false)}
+              style={styles.headerCloseBtn}>
+              <Text style={styles.headerCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
 
-          <MagneticModalScrollView>
-            <Text style={styles.fieldLabel}>Account Name</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Chase Sapphire, Cash, Revolut"
-              placeholderTextColor="#ADB5BD"
-              value={name}
-              onChangeText={setName}
-            />
+          <MagneticModalScrollView contentContainerStyle={styles.createFormContent}>
+            <View style={styles.formFieldsGroup}>
+              <Text style={styles.fieldLabelFirst}>Account Name</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. Chase Sapphire, Cash, Revolut"
+                placeholderTextColor="#ADB5BD"
+                value={name}
+                onChangeText={setName}
+              />
 
-            <Text style={styles.fieldLabel}>Account Type</Text>
-            <View style={styles.typeRow}>
-              {ACCOUNT_TYPES.map((t) => (
-                <TouchableOpacity
-                  key={t.type}
-                  style={[styles.typeChip, type === t.type && styles.typeChipActive]}
-                  onPress={() => setType(t.type)}>
-                  <Text style={styles.typeChipIcon}>{t.icon}</Text>
-                  <Text
-                    style={[
-                      styles.typeChipText,
-                      type === t.type && styles.typeChipTextActive,
-                    ]}>
-                    {t.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.twoColumn}>
-              <View style={styles.col}>
-                <Text style={styles.fieldLabel}>Currency</Text>
-                <TouchableOpacity
-                  style={styles.currencySelector}
-                  onPress={() => setCurrencyPickerVisible(true)}>
-                  <View style={styles.currencySelectorLeft}>
-                    <Text style={styles.currencySelectorCode}>{currency}</Text>
-                    <Text style={styles.currencySelectorName} numberOfLines={1}>
-                      {selectedCurrencyInfo ? selectedCurrencyInfo.name : 'Select'}
+              <Text style={styles.fieldLabel}>Account Type</Text>
+              <View style={styles.typeRow}>
+                {ACCOUNT_TYPES.map((t) => (
+                  <TouchableOpacity
+                    key={t.type}
+                    style={[styles.typeChip, type === t.type && styles.typeChipActive]}
+                    onPress={() => setType(t.type)}>
+                    <Text style={styles.typeChipIcon}>{t.icon}</Text>
+                    <Text
+                      style={[
+                        styles.typeChipText,
+                        type === t.type && styles.typeChipTextActive,
+                      ]}>
+                      {t.label}
                     </Text>
-                  </View>
-                  <Text style={styles.currencySelectorArrow}>▾</Text>
-                </TouchableOpacity>
+                  </TouchableOpacity>
+                ))}
               </View>
 
-              <View style={styles.col}>
-                <Text style={styles.fieldLabel}>Initial Balance</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="0.00"
-                  placeholderTextColor="#ADB5BD"
-                  value={initialBalanceStr}
-                  onChangeText={setInitialBalanceStr}
-                  keyboardType="decimal-pad"
-                />
+              <View style={styles.twoColumn}>
+                <View style={styles.col}>
+                  <Text style={styles.fieldLabel}>Currency</Text>
+                  <TouchableOpacity
+                    style={styles.currencySelector}
+                    onPress={() => setCurrencyPickerVisible(true)}>
+                    <View style={styles.currencySelectorLeft}>
+                      <Text style={styles.currencySelectorCode}>{currency}</Text>
+                      <Text style={styles.currencySelectorName} numberOfLines={1}>
+                        {selectedCurrencyInfo ? selectedCurrencyInfo.name : 'Select'}
+                      </Text>
+                    </View>
+                    <Text style={styles.currencySelectorArrow}>▾</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.col}>
+                  <Text style={styles.fieldLabel}>Initial Balance</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="0.00"
+                    placeholderTextColor="#ADB5BD"
+                    value={initialBalanceStr}
+                    onChangeText={setInitialBalanceStr}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
               </View>
+
+              <Text style={styles.fieldLabel}>Note (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. Emergency fund, travel budget"
+                placeholderTextColor="#ADB5BD"
+                value={note}
+                onChangeText={setNote}
+              />
             </View>
-
-            <Text style={styles.fieldLabel}>Note (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Emergency fund, travel budget"
-              placeholderTextColor="#ADB5BD"
-              value={note}
-              onChangeText={setNote}
-            />
 
             <View style={styles.modalActions}>
               <TouchableOpacity
@@ -400,25 +411,59 @@ const styles = StyleSheet.create({
     color: '#CED4DA',
     fontWeight: '600',
   },
+  createAccountSheet: {
+    paddingTop: 18,
+    paddingBottom: 20,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '700',
     color: '#212529',
-    marginBottom: 12,
+  },
+  headerCloseBtn: {
+    backgroundColor: '#F1F3F5',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  headerCloseText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#495057',
+  },
+  createFormContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  formFieldsGroup: {
+    gap: 4,
+  },
+  fieldLabelFirst: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#495057',
+    marginBottom: 6,
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
     color: '#495057',
     marginBottom: 6,
-    marginTop: 10,
+    marginTop: 14,
   },
   input: {
     backgroundColor: '#F8F9FA',
     borderWidth: 1,
     borderColor: '#DEE2E6',
     borderRadius: 12,
-    padding: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     fontSize: 15,
     color: '#212529',
   },
@@ -432,7 +477,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    minHeight: 46,
+    minHeight: 48,
   },
   currencySelectorLeft: {
     flex: 1,
@@ -459,8 +504,8 @@ const styles = StyleSheet.create({
   typeChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#CED4DA',

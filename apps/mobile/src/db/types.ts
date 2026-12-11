@@ -1,5 +1,7 @@
 export type AccountType = 'checking' | 'savings' | 'credit' | 'cash' | 'investment';
 export type TransactionType = 'expense' | 'income' | 'transfer';
+export type CategoryKind = 'expense' | 'income';
+export type RecurringFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface Account {
   id: string;
@@ -22,6 +24,7 @@ export interface Category {
   parent_id?: string | null;
   icon?: string | null;
   color?: string | null;
+  kind?: CategoryKind | null;
   is_system: boolean;
   archived: boolean;
   created_at?: string;
@@ -59,6 +62,38 @@ export interface Transaction {
   category_name?: string;
   category_icon?: string;
   category_path?: string | null;
+}
+
+export interface RecurringTransaction {
+  id: string;
+  series_id: string;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  account_id: string;
+  to_account_id?: string | null;
+  category_id?: string | null;
+  payee?: string | null;
+  note?: string | null;
+  frequency: RecurringFrequency;
+  interval_count: number;
+  anchor_date: string; // YYYY-MM-DD
+  scheduled_time?: string | null; // HH:MM:SS or null (all day)
+  timezone?: string | null;
+  end_date?: string | null; // YYYY-MM-DD set on closed schedule when shifted & altered
+  next_due_date: string; // YYYY-MM-DD
+  next_override_date?: string | null; // YYYY-MM-DD set when shifted & keeping schedule
+  auto_submit: boolean; // true = auto-submitted, false = requires approval
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+  // Joins & computed fields
+  account_name?: string;
+  account_icon?: string | null;
+  to_account_name?: string | null;
+  category_name?: string | null;
+  category_icon?: string | null;
+  effective_next_date: string; // next_override_date || next_due_date
 }
 
 export interface SyncMeta {

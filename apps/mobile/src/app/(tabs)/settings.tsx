@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
 import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { CURRENCY_BY_CODE } from '@/constants/currencies';
@@ -196,6 +196,27 @@ export default function SettingsScreen() {
           ]}
           keyboardShouldPersistTaps="handled">
           <Text style={styles.screenTitle}>Settings</Text>
+
+          {/* Recurring Transactions Shortcut Card */}
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Automation</Text>
+            <TouchableOpacity
+              style={styles.baseCurrencyBtn}
+              onPress={() => router.push('/recurring' as any)}>
+              <View style={styles.baseCurrencyLeft}>
+                <View style={styles.symbolBadge}>
+                  <Text style={styles.symbolBadgeText}>↻</Text>
+                </View>
+                <View style={styles.baseCurrencyInfo}>
+                  <Text style={styles.baseCurrencyCode}>Recurring Transactions</Text>
+                  <Text style={styles.baseCurrencySub}>
+                    Manage auto-submitted & approval-required schedules
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </TouchableOpacity>
+          </View>
 
           {/* Base Currency Card */}
           <View style={styles.card}>
