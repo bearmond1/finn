@@ -53,7 +53,10 @@ export {
   acceptSmsSuggestion,
   dismissSmsSuggestion,
   dismissAllPendingSmsSuggestions,
+  getAccountTransactionStats,
+  linkSmsSuggestionToExisting,
 } from './sms';
+export type { AccountTransactionStats } from './sms';
 
 export function getSystemTimezoneString(): string {
   const offsetMinutes = -new Date().getTimezoneOffset();

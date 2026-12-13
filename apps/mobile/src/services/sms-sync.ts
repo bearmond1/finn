@@ -3,13 +3,18 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import {
   getAccount,
   getAccountSmsBinding,
+  getAccountTransactionStats,
   listSmsBindings,
   updateAccountSmsBalance,
 } from '@/db/repo';
+import { getDatabase } from '@/db/sqlite';
 import {
+  enrichTransactionPayeeIfBlank,
   getAccountSmsStatusMap,
   guessCategoryForSms,
+  listMatchableTransactionsForAccount,
   markSmsReversed,
+  MatchableAccountTransaction,
   upsertSmsSuggestion,
 } from '@/db/sms';
 import { Account, TransactionType } from '@/db/types';
@@ -17,8 +22,11 @@ import { convertToBaseCurrency, getCachedOrFallbackRates } from '@/services/exch
 import { parseBankSms, ParsedBankSms } from '@/services/sms-parser';
 import { FinnSmsNative, NativeSmsMessage, NativeSmsThread } from '../../modules/finn-sms';
 
-const WARMUP_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000; // 14 days warmup for exact FX balance delta
+const WARMUP_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000; // 14d warmup for exact FX balance delta
 const REVERSAL_PAIR_WINDOW_MS = 24 * 60 * 60 * 1000; // 24h window to pair card holds & reversals
+const HIGH_MATCH_WINDOW_SEC = 6 * 3600; // ±6h or same calendar date -> silent match
+const MEDIUM_EXACT_WINDOW_SEC = 24 * 3600; // ±24h across midnight -> possible duplicate badge
+const MEDIUM_FX_WINDOW_SEC = 12 * 3600; // ±12h + ±3.5% FX estimate -> possible duplicate badge
 
 export function isAndroidSmsSupported(): boolean {
   return Platform.OS === 'android' && Boolean(FinnSmsNative);
@@ -78,8 +86,6 @@ interface AnalyzedItem {
 }
 
 function shouldTrackBalanceOnAccount(account: Account, parsed: ParsedBankSms): boolean {
-  // Prevent Credo savings-deposit interest SMS (deposit:73315212) on a shared "CREDO BANK"
-  // thread from overwriting a checking/credit card account's balance
   if (
     parsed.kind === 'interest_income' &&
     account.type !== 'savings' &&
@@ -92,6 +98,67 @@ function shouldTrackBalanceOnAccount(account: Account, parsed: ParsedBankSms): b
     Boolean(parsed.balanceCurrency) &&
     parsed.balanceCurrency!.toUpperCase() === account.currency.toUpperCase()
   );
+}
+
+function findHighConfidenceMatch(
+  candidates: MatchableAccountTransaction[],
+  claimedIds: Set<string>,
+  direction: 'inflow' | 'outflow',
+  amount: number,
+  txnDate: string,
+  smsEpochSec: number
+): MatchableAccountTransaction | null {
+  let best: MatchableAccountTransaction | null = null;
+  let bestDiffSec = Infinity;
+
+  for (const t of candidates) {
+    if (claimedIds.has(t.id)) continue;
+    if (t.effectiveDirection !== direction) continue;
+    if (Math.abs(t.amount - amount) >= 0.015) continue;
+
+    const diffSec = Math.abs(t.timestamp_unix - smsEpochSec);
+    if (t.date === txnDate || diffSec <= HIGH_MATCH_WINDOW_SEC) {
+      if (diffSec < bestDiffSec) {
+        best = t;
+        bestDiffSec = diffSec;
+      }
+    }
+  }
+  return best;
+}
+
+function findMediumConfidenceMatch(
+  candidates: MatchableAccountTransaction[],
+  claimedIds: Set<string>,
+  possibleClaimedIds: Set<string>,
+  direction: 'inflow' | 'outflow',
+  amount: number,
+  isCrossCurrency: boolean,
+  txnDate: string,
+  smsEpochSec: number
+): MatchableAccountTransaction | null {
+  let best: MatchableAccountTransaction | null = null;
+  let bestDiffSec = Infinity;
+
+  for (const t of candidates) {
+    if (claimedIds.has(t.id) || possibleClaimedIds.has(t.id)) continue;
+    if (t.effectiveDirection !== direction) continue;
+
+    const diffSec = Math.abs(t.timestamp_unix - smsEpochSec);
+    const exactAmt = Math.abs(t.amount - amount) < 0.015;
+    const approxFxAmt =
+      isCrossCurrency &&
+      Math.abs(t.amount - amount) / Math.max(amount, 0.01) <= 0.035 &&
+      (t.date === txnDate || diffSec <= MEDIUM_FX_WINDOW_SEC);
+
+    if ((exactAmt && diffSec <= MEDIUM_EXACT_WINDOW_SEC) || approxFxAmt) {
+      if (diffSec < bestDiffSec) {
+        best = t;
+        bestDiffSec = diffSec;
+      }
+    }
+  }
+  return best;
 }
 
 async function syncSingleAccountBinding(accountId: string): Promise<number> {
@@ -112,6 +179,11 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
 
   const fxRates = getCachedOrFallbackRates(account.currency).rates;
   const existingMap = getAccountSmsStatusMap(account.id);
+  const stats = getAccountTransactionStats(account.id);
+  const { transactions: matchableTxns, alreadyLinkedTxnIds } =
+    listMatchableTransactionsForAccount(account.id);
+  const claimedIds = new Set<string>(alreadyLinkedTxnIds);
+  const possibleClaimedIds = new Set<string>();
 
   let lastKnownBalance: number | null = null;
   let hasUnbalancedGap = false;
@@ -127,12 +199,16 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
 
     const tracksBalance = shouldTrackBalanceOnAccount(account, parsed);
 
-    // Rule #3: Do NOT record card verification holds & reversals
     if (parsed.kind === 'reversal') {
       reversedSmsIds.add(msg.id);
-      markSmsReversed(account.id, msg.id, msg.address || binding.sender_address, msg.dateMs, msg.body);
+      markSmsReversed(
+        account.id,
+        msg.id,
+        msg.address || binding.sender_address,
+        msg.dateMs,
+        msg.body
+      );
 
-      // Pair and suppress the matching recent outflow hold on this thread
       for (let i = analyzed.length - 1; i >= 0; i--) {
         const cand = analyzed[i];
         if (msg.dateMs - cand.msg.dateMs > REVERSAL_PAIR_WINDOW_MS) break;
@@ -163,7 +239,6 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       continue;
     }
 
-    // Rule #1: Cross-currency spend -> record exact account-currency balance delta when available
     let resolvedAmount = parsed.amount;
     let originalAmount: number | null = null;
     let originalCurrency: string | null = null;
@@ -234,13 +309,38 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
     );
   }
 
-  // Pass 2: Emit new suggestions on or after binding.min_date_ms
+  // Layer 3: Balance-Sync Short-Circuit
+  // If the account already has transactions or non-zero balance, and an SMS's reported
+  // Balance matches Finn's current account balance (±0.01) with no newer Finn transactions
+  // recorded >6h after it, all SMS up to that point are already accounted for in Finn's ledger.
+  let balanceSyncedUpToMs = -1;
+  const appBal = Math.round((account.balance ?? 0) * 100) / 100;
+  const latestFinnTxnSec = stats.latestTimestampUnix ?? 0;
+
+  if (stats.count > 0 || Math.abs(account.initial_balance) >= 0.01) {
+    for (let i = analyzed.length - 1; i >= 0; i--) {
+      const cand = analyzed[i];
+      if (!shouldTrackBalanceOnAccount(account, cand.parsed)) continue;
+      const candSec = Math.floor(cand.msg.dateMs / 1000);
+      const hasNewerFinnTxns =
+        latestFinnTxnSec > 0 && latestFinnTxnSec > candSec + HIGH_MATCH_WINDOW_SEC;
+      if (!hasNewerFinnTxns && Math.abs(cand.parsed.remainingBalance! - appBal) < 0.01) {
+        balanceSyncedUpToMs = cand.msg.dateMs;
+        break;
+      }
+    }
+  }
+
+  const db = getDatabase();
+  const nowIso = new Date().toISOString();
+
+  // Pass 2: Deduplicate against existing manual transactions (1-to-1), enrich blank payees,
+  // apply balance short-circuit, and emit remaining suggestions
   let inserted = 0;
+
   for (const item of analyzed) {
     if (item.msg.dateMs < binding.min_date_ms) continue;
     if (reversedSmsIds.has(item.msg.id)) continue;
-    if (existingMap.has(item.msg.id)) continue;
-    // Skip deposit interest on a non-savings checking card binding
     if (
       item.parsed.kind === 'interest_income' &&
       account.type !== 'savings' &&
@@ -249,9 +349,119 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       continue;
     }
 
+    const existingEntry = existingMap.get(item.msg.id);
+    // Skip already resolved items; re-check 'pending' items in case user just added a manual match
+    if (existingEntry && existingEntry.status !== 'pending') {
+      continue;
+    }
+
     const txnType: TransactionType = item.parsed.direction === 'inflow' ? 'income' : 'expense';
     const localDt = formatLocalDateAndTime(item.msg.dateMs);
     const txnDate = item.parsed.explicitDateYmd || localDt.date;
+    const smsEpochSec = Math.floor(item.msg.dateMs / 1000);
+
+    // Layer 2 (High Confidence) + Layer 4 (Payee Enrichment)
+    const highMatch = findHighConfidenceMatch(
+      matchableTxns,
+      claimedIds,
+      item.parsed.direction,
+      item.resolvedAmount,
+      txnDate,
+      smsEpochSec
+    );
+
+    if (highMatch) {
+      claimedIds.add(highMatch.id);
+      enrichTransactionPayeeIfBlank(highMatch.id, item.parsed.merchant);
+
+      if (existingEntry) {
+        db.runSync(
+          "UPDATE sms_suggestions SET status = 'matched_existing', transaction_id = ?, updated_at = ? WHERE id = ?;",
+          [highMatch.id, nowIso, existingEntry.id]
+        );
+      } else {
+        upsertSmsSuggestion({
+          smsId: item.msg.id,
+          accountId: account.id,
+          senderAddress: item.msg.address || binding.sender_address,
+          smsDateMs: item.msg.dateMs,
+          date: txnDate,
+          time: localDt.time,
+          type: txnType,
+          amount: item.resolvedAmount,
+          currency: account.currency,
+          originalAmount: item.originalAmount,
+          originalCurrency: item.originalCurrency,
+          merchant: item.parsed.merchant,
+          merchantRaw: item.parsed.merchantRaw,
+          remainingBalance: item.parsed.remainingBalance,
+          balanceCurrency: item.parsed.balanceCurrency,
+          note: item.note,
+          rawBody: item.msg.body,
+          ruleId: item.parsed.ruleId,
+          status: 'matched_existing',
+          transactionId: highMatch.id,
+        });
+      }
+      continue;
+    }
+
+    // Layer 3: Balance-Sync Short-Circuit (already reflected in current account balance)
+    if (balanceSyncedUpToMs > 0 && item.msg.dateMs <= balanceSyncedUpToMs) {
+      if (existingEntry) {
+        db.runSync(
+          "UPDATE sms_suggestions SET status = 'matched_existing', updated_at = ? WHERE id = ?;",
+          [nowIso, existingEntry.id]
+        );
+      } else {
+        upsertSmsSuggestion({
+          smsId: item.msg.id,
+          accountId: account.id,
+          senderAddress: item.msg.address || binding.sender_address,
+          smsDateMs: item.msg.dateMs,
+          date: txnDate,
+          time: localDt.time,
+          type: txnType,
+          amount: item.resolvedAmount,
+          currency: account.currency,
+          originalAmount: item.originalAmount,
+          originalCurrency: item.originalCurrency,
+          merchant: item.parsed.merchant,
+          merchantRaw: item.parsed.merchantRaw,
+          remainingBalance: item.parsed.remainingBalance,
+          balanceCurrency: item.parsed.balanceCurrency,
+          note: item.note,
+          rawBody: item.msg.body,
+          ruleId: item.parsed.ruleId,
+          status: 'matched_existing',
+        });
+      }
+      continue;
+    }
+
+    // Layer 2 (Medium Confidence): Keep in Suggested list with "Possible duplicate" badge
+    const mediumMatch = findMediumConfidenceMatch(
+      matchableTxns,
+      claimedIds,
+      possibleClaimedIds,
+      item.parsed.direction,
+      item.resolvedAmount,
+      Boolean(item.originalCurrency),
+      txnDate,
+      smsEpochSec
+    );
+    if (mediumMatch) {
+      possibleClaimedIds.add(mediumMatch.id);
+    }
+
+    if (existingEntry) {
+      db.runSync(
+        'UPDATE sms_suggestions SET duplicate_of_txn_id = ?, updated_at = ? WHERE id = ?;',
+        [mediumMatch ? mediumMatch.id : null, nowIso, existingEntry.id]
+      );
+      continue;
+    }
+
     const categoryId = guessCategoryForSms(
       account.id,
       txnType,
@@ -281,6 +491,7 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       rawBody: item.msg.body,
       ruleId: item.parsed.ruleId,
       status: 'pending',
+      duplicateOfTxnId: mediumMatch ? mediumMatch.id : null,
     });
     inserted += 1;
   }

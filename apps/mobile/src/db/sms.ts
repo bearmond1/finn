@@ -183,6 +183,113 @@ export function applyOneTapBalanceAdjustment(accountId: string): Transaction | n
   });
 }
 
+export interface AccountTransactionStats {
+  count: number;
+  latestTimestampUnix: number | null;
+  latestDate: string | null;
+  latestTime: string | null;
+}
+
+export interface MatchableAccountTransaction {
+  id: string;
+  type: TransactionType;
+  effectiveDirection: 'inflow' | 'outflow';
+  amount: number;
+  date: string;
+  time: string | null;
+  timestamp_unix: number;
+  payee: string | null;
+}
+
+export function getAccountTransactionStats(accountId: string): AccountTransactionStats {
+  const db = getDatabase();
+  const countRow = db.getFirstSync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM transactions WHERE (account_id = ? OR to_account_id = ?) AND is_deleted = 0;',
+    [accountId, accountId]
+  );
+  const count = Number(countRow?.count ?? 0);
+  if (count === 0) {
+    return { count: 0, latestTimestampUnix: null, latestDate: null, latestTime: null };
+  }
+  const latest = db.getFirstSync<{
+    timestamp_unix: number;
+    date: string;
+    time: string | null;
+  }>(
+    `SELECT timestamp_unix, date, time FROM transactions
+     WHERE (account_id = ? OR to_account_id = ?) AND is_deleted = 0
+     ORDER BY timestamp_unix DESC LIMIT 1;`,
+    [accountId, accountId]
+  );
+  return {
+    count,
+    latestTimestampUnix: latest ? Number(latest.timestamp_unix) : null,
+    latestDate: latest?.date || null,
+    latestTime: latest?.time || null,
+  };
+}
+
+export function listMatchableTransactionsForAccount(
+  accountId: string
+): {
+  transactions: MatchableAccountTransaction[];
+  alreadyLinkedTxnIds: Set<string>;
+} {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(
+    `SELECT id, type, account_id, to_account_id, amount, date, time, timestamp_unix, payee
+     FROM transactions
+     WHERE (account_id = ? OR to_account_id = ?) AND is_deleted = 0
+     ORDER BY timestamp_unix ASC;`,
+    [accountId, accountId]
+  );
+
+  const linkedRows = db.getAllSync<{ transaction_id: string }>(
+    'SELECT transaction_id FROM sms_suggestions WHERE account_id = ? AND transaction_id IS NOT NULL;',
+    [accountId]
+  );
+  const alreadyLinkedTxnIds = new Set(linkedRows.map((r) => String(r.transaction_id)));
+
+  const transactions: MatchableAccountTransaction[] = rows.map((r) => {
+    const tType = r.type as TransactionType;
+    const isInflow =
+      tType === 'income' || (tType === 'transfer' && String(r.to_account_id) === accountId);
+    return {
+      id: String(r.id),
+      type: tType,
+      effectiveDirection: isInflow ? 'inflow' : 'outflow',
+      amount: Number(r.amount),
+      date: String(r.date),
+      time: r.time ? String(r.time) : null,
+      timestamp_unix: Number(r.timestamp_unix),
+      payee: r.payee ? String(r.payee) : null,
+    };
+  });
+
+  return { transactions, alreadyLinkedTxnIds };
+}
+
+export function enrichTransactionPayeeIfBlank(
+  transactionId: string,
+  merchant: string | null | undefined
+): boolean {
+  const clean = merchant?.trim();
+  if (!clean) return false;
+  const db = getDatabase();
+  const existing = db.getFirstSync<{ type: string; payee: string | null }>(
+    'SELECT type, payee FROM transactions WHERE id = ? AND is_deleted = 0;',
+    [transactionId]
+  );
+  if (!existing || existing.type === 'transfer') return false;
+  if (existing.payee && existing.payee.trim().length > 0) return false;
+
+  db.runSync(
+    'UPDATE transactions SET payee = ?, updated_at = ? WHERE id = ?;',
+    [clean, new Date().toISOString(), transactionId]
+  );
+  return true;
+}
+
 export function listPendingSmsSuggestions(accountId?: string): SmsSuggestion[] {
   const db = getDatabase();
   const params: any[] = [];
@@ -197,10 +304,15 @@ export function listPendingSmsSuggestions(accountId?: string): SmsSuggestion[] {
        a.name as account_name,
        a.icon as account_icon,
        c.name as category_name,
-       c.icon as category_icon
+       c.icon as category_icon,
+       dt.amount as duplicate_txn_amount,
+       dt.date as duplicate_txn_date,
+       dt.time as duplicate_txn_time,
+       dt.payee as duplicate_txn_payee
      FROM sms_suggestions s
      INNER JOIN accounts a ON s.account_id = a.id
      LEFT JOIN categories c ON s.category_id = c.id
+     LEFT JOIN transactions dt ON s.duplicate_of_txn_id = dt.id AND dt.is_deleted = 0
      WHERE s.status = 'pending' AND a.archived = 0${extraWhere}
      ORDER BY s.sms_date_ms DESC;`,
     params
@@ -211,6 +323,12 @@ export function listPendingSmsSuggestions(accountId?: string): SmsSuggestion[] {
     sms_date_ms: Number(r.sms_date_ms),
     original_amount: r.original_amount != null ? Number(r.original_amount) : null,
     remaining_balance: r.remaining_balance != null ? Number(r.remaining_balance) : null,
+    duplicate_of_txn_id:
+      r.duplicate_of_txn_id && r.duplicate_txn_amount != null
+        ? String(r.duplicate_of_txn_id)
+        : null,
+    duplicate_txn_amount:
+      r.duplicate_txn_amount != null ? Number(r.duplicate_txn_amount) : null,
   }));
 }
 
@@ -367,6 +485,8 @@ export function upsertSmsSuggestion(data: {
   rawBody: string;
   ruleId: string;
   status?: SmsSuggestionStatus;
+  transactionId?: string | null;
+  duplicateOfTxnId?: string | null;
 }): void {
   const db = getDatabase();
   const now = new Date().toISOString();
@@ -378,8 +498,8 @@ export function upsertSmsSuggestion(data: {
       id, sms_id, account_id, sender_address, sms_date_ms, date, time,
       type, amount, currency, original_amount, original_currency,
       merchant, merchant_raw, category_id, remaining_balance, balance_currency,
-      note, raw_body, rule_id, status, transaction_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?);`,
+      note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       id,
       data.smsId,
@@ -402,9 +522,35 @@ export function upsertSmsSuggestion(data: {
       data.rawBody,
       data.ruleId,
       status,
+      data.transactionId ?? null,
+      data.duplicateOfTxnId ?? null,
       now,
       now,
     ]
+  );
+}
+
+export function linkSmsSuggestionToExisting(suggestionId: string): void {
+  const db = getDatabase();
+  const row = db.getFirstSync<{
+    id: string;
+    merchant: string | null;
+    duplicate_of_txn_id: string | null;
+  }>(
+    'SELECT id, merchant, duplicate_of_txn_id FROM sms_suggestions WHERE id = ?;',
+    [suggestionId]
+  );
+  if (!row) return;
+
+  if (row.duplicate_of_txn_id) {
+    enrichTransactionPayeeIfBlank(row.duplicate_of_txn_id, row.merchant);
+  }
+
+  db.runSync(
+    `UPDATE sms_suggestions
+     SET status = 'matched_existing', transaction_id = COALESCE(duplicate_of_txn_id, transaction_id), updated_at = ?
+     WHERE id = ?;`,
+    [new Date().toISOString(), suggestionId]
   );
 }
 

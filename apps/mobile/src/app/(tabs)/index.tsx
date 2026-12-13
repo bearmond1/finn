@@ -28,6 +28,7 @@ import {
   getAccountSmsBinding,
   getBaseCurrency,
   getCurrentDateString,
+  linkSmsSuggestionToExisting,
   listAccountBalanceWarnings,
   listAccounts,
   listCategories,
@@ -216,6 +217,11 @@ export default function FeedScreen() {
 
   const handleDismissSms = (item: SmsSuggestion) => {
     dismissSmsSuggestion(item.id);
+    refreshLocalState();
+  };
+
+  const handleLinkDuplicateSms = (item: SmsSuggestion) => {
+    linkSmsSuggestionToExisting(item.id);
     refreshLocalState();
   };
 
@@ -422,6 +428,24 @@ export default function FeedScreen() {
                     </Text>
                   </View>
 
+                  {s.duplicate_of_txn_id && (
+                    <View style={styles.dupWarnBanner}>
+                      <Text style={styles.dupWarnText} numberOfLines={2}>
+                        ⚠️ Possible duplicate of existing {s.currency}{' '}
+                        {formatMoney(Number(s.duplicate_txn_amount || s.amount))} entry
+                        {s.duplicate_txn_date ? ` (${s.duplicate_txn_date}` : ''}
+                        {s.duplicate_txn_time ? ` ${s.duplicate_txn_time.slice(0, 5)}` : ''}
+                        {s.duplicate_txn_date ? ')' : ''}
+                        {s.duplicate_txn_payee ? ` • ${s.duplicate_txn_payee}` : ''}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.dupLinkBtn}
+                        onPress={() => handleLinkDuplicateSms(s)}>
+                        <Text style={styles.dupLinkBtnText}>Link & Skip</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
                   <View style={styles.smsCardActions}>
                     <TouchableOpacity
                       style={styles.smsCatChip}
@@ -434,7 +458,9 @@ export default function FeedScreen() {
                     <TouchableOpacity
                       style={styles.smsAddBtn}
                       onPress={() => handleAcceptSms(s)}>
-                      <Text style={styles.smsAddBtnText}>✓ Add</Text>
+                      <Text style={styles.smsAddBtnText}>
+                        {s.duplicate_of_txn_id ? 'Add Anyway' : '✓ Add'}
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1037,6 +1063,36 @@ const styles = StyleSheet.create({
     color: '#1D4ED8',
     fontWeight: '600',
     marginTop: 2,
+  },
+  dupWarnBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    borderRadius: 9,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    gap: 8,
+  },
+  dupWarnText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#8D5100',
+    lineHeight: 15,
+  },
+  dupLinkBtn: {
+    backgroundColor: '#F59F00',
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 7,
+  },
+  dupLinkBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   smsCardActions: {
     flexDirection: 'row',

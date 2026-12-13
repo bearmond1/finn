@@ -11,7 +11,11 @@ import {
   View,
 } from 'react-native';
 
-import { bindAccountSmsThread } from '@/db/repo';
+import {
+  AccountTransactionStats,
+  bindAccountSmsThread,
+  getAccountTransactionStats,
+} from '@/db/repo';
 import { Account, AccountSmsBinding } from '@/db/types';
 import { detectBankSender, parseBankSms } from '@/services/sms-parser';
 import {
@@ -23,9 +27,9 @@ import { formatMoney } from '@/utils/format';
 import { NativeSmsThread } from '../../modules/finn-sms';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 
-type LookbackPreset = 'now' | 'today' | '7d' | '30d' | 'all';
+type LookbackPreset = 'since_last' | 'now' | 'today' | '7d' | '30d' | 'all';
 
-const LOOKBACK_OPTIONS: Array<{ key: LookbackPreset; label: string }> = [
+const BASE_LOOKBACK_OPTIONS: Array<{ key: LookbackPreset; label: string }> = [
   { key: '7d', label: 'Last 7 days' },
   { key: 'today', label: 'Today' },
   { key: '30d', label: 'Last 30 days' },
@@ -33,8 +37,14 @@ const LOOKBACK_OPTIONS: Array<{ key: LookbackPreset; label: string }> = [
   { key: 'now', label: 'From now' },
 ];
 
-function computeMinDateMs(preset: LookbackPreset): number {
+function computeMinDateMs(
+  preset: LookbackPreset,
+  stats: AccountTransactionStats | null
+): number {
   const now = new Date();
+  if (preset === 'since_last' && stats?.latestTimestampUnix) {
+    return stats.latestTimestampUnix * 1000;
+  }
   if (preset === 'now') return now.getTime();
   if (preset === 'today') {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
@@ -97,6 +107,7 @@ export function SmsThreadPickerModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [lookback, setLookback] = useState<LookbackPreset>('7d');
+  const [txnStats, setTxnStats] = useState<AccountTransactionStats | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const loadThreads = useCallback(async () => {
@@ -120,9 +131,26 @@ export function SmsThreadPickerModal({
     if (visible && account) {
       setSearch('');
       setExpandedKey(null);
+      const stats = getAccountTransactionStats(account.id);
+      setTxnStats(stats);
+      // Layer 1: Smart default cutoff when account already has recorded transactions
+      setLookback(stats.count > 0 && stats.latestTimestampUnix ? 'since_last' : '7d');
       loadThreads();
     }
   }, [visible, account, loadThreads]);
+
+  const lookbackOptions = useMemo(() => {
+    if (txnStats && txnStats.count > 0 && txnStats.latestTimestampUnix) {
+      const timeSuffix = txnStats.latestDate
+        ? ` (${txnStats.latestDate.slice(5)}${txnStats.latestTime ? ` ${txnStats.latestTime.slice(0, 5)}` : ''})`
+        : '';
+      return [
+        { key: 'since_last' as LookbackPreset, label: `Since last entry${timeSuffix}` },
+        ...BASE_LOOKBACK_OPTIONS,
+      ];
+    }
+    return BASE_LOOKBACK_OPTIONS;
+  }, [txnStats]);
 
   const enrichedThreads = useMemo(() => {
     return threads.map((t) => {
@@ -166,7 +194,7 @@ export function SmsThreadPickerModal({
     if (!account) return;
     setBindingBusy(true);
     try {
-      const minDateMs = computeMinDateMs(lookback);
+      const minDateMs = computeMinDateMs(lookback, txnStats);
       bindAccountSmsThread({
         accountId: account.id,
         threadId: t.threadId,
@@ -207,13 +235,17 @@ export function SmsThreadPickerModal({
 
       {/* Import Window Filter */}
       <View style={styles.lookbackWrap}>
-        <Text style={styles.lookbackCaption}>Pull messages from:</Text>
+        <Text style={styles.lookbackCaption}>
+          {txnStats && txnStats.count > 0
+            ? `Pull messages from (existing entries auto-deduplicated):`
+            : 'Pull messages from:'}
+        </Text>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.lookbackRow}>
-          {LOOKBACK_OPTIONS.map((opt) => (
+          {lookbackOptions.map((opt) => (
             <TouchableOpacity
               key={opt.key}
               style={[styles.lookbackChip, lookback === opt.key && styles.lookbackChipActive]}

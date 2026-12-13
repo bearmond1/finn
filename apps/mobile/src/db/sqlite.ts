@@ -155,34 +155,40 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
   // Extracted SMS transaction suggestions & deduplication log
   db.execSync(`
     CREATE TABLE IF NOT EXISTS sms_suggestions (
-      id                TEXT PRIMARY KEY,
-      sms_id            TEXT NOT NULL,
-      account_id        TEXT NOT NULL,
-      sender_address    TEXT NOT NULL,
-      sms_date_ms       INTEGER NOT NULL,
-      date              TEXT NOT NULL,
-      time              TEXT NOT NULL,
-      type              TEXT NOT NULL,
-      amount            REAL NOT NULL,
-      currency          TEXT NOT NULL,
-      original_amount   REAL,
-      original_currency TEXT,
-      merchant          TEXT,
-      merchant_raw      TEXT,
-      category_id       TEXT,
-      remaining_balance REAL,
-      balance_currency  TEXT,
-      note              TEXT,
-      raw_body          TEXT NOT NULL,
-      rule_id           TEXT NOT NULL,
-      status            TEXT NOT NULL DEFAULT 'pending',
-      transaction_id    TEXT,
-      created_at        TEXT NOT NULL,
-      updated_at        TEXT NOT NULL,
+      id                  TEXT PRIMARY KEY,
+      sms_id              TEXT NOT NULL,
+      account_id          TEXT NOT NULL,
+      sender_address      TEXT NOT NULL,
+      sms_date_ms         INTEGER NOT NULL,
+      date                TEXT NOT NULL,
+      time                TEXT NOT NULL,
+      type                TEXT NOT NULL,
+      amount              REAL NOT NULL,
+      currency            TEXT NOT NULL,
+      original_amount     REAL,
+      original_currency   TEXT,
+      merchant            TEXT,
+      merchant_raw        TEXT,
+      category_id         TEXT,
+      remaining_balance   REAL,
+      balance_currency    TEXT,
+      note                TEXT,
+      raw_body            TEXT NOT NULL,
+      rule_id             TEXT NOT NULL,
+      status              TEXT NOT NULL DEFAULT 'pending',
+      transaction_id      TEXT,
+      duplicate_of_txn_id TEXT,
+      created_at          TEXT NOT NULL,
+      updated_at          TEXT NOT NULL,
       UNIQUE(account_id, sms_id),
       FOREIGN KEY (account_id) REFERENCES accounts(id)
     );
   `);
+
+  const smsCols = db.getAllSync<{ name: string }>('PRAGMA table_info(sms_suggestions);');
+  if (!smsCols.some((c) => c.name === 'duplicate_of_txn_id')) {
+    db.execSync('ALTER TABLE sms_suggestions ADD COLUMN duplicate_of_txn_id TEXT;');
+  }
 
   // Sync metadata table
   db.execSync(`

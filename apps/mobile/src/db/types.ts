@@ -109,7 +109,12 @@ export interface AccountSmsBinding {
   updated_at: string;
 }
 
-export type SmsSuggestionStatus = 'pending' | 'accepted' | 'dismissed' | 'reversed';
+export type SmsSuggestionStatus =
+  | 'pending'
+  | 'accepted'
+  | 'dismissed'
+  | 'reversed'
+  | 'matched_existing';
 
 export interface SmsSuggestion {
   id: string;
@@ -134,6 +139,7 @@ export interface SmsSuggestion {
   rule_id: string;
   status: SmsSuggestionStatus;
   transaction_id?: string | null;
+  duplicate_of_txn_id?: string | null;
   created_at: string;
   updated_at: string;
   // Joins
@@ -141,6 +147,10 @@ export interface SmsSuggestion {
   account_icon?: string | null;
   category_name?: string | null;
   category_icon?: string | null;
+  duplicate_txn_amount?: number | null;
+  duplicate_txn_date?: string | null;
+  duplicate_txn_time?: string | null;
+  duplicate_txn_payee?: string | null;
 }
 
 export interface AccountBalanceWarning {
