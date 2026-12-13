@@ -96,6 +96,65 @@ export interface RecurringTransaction {
   effective_next_date: string; // next_override_date || next_due_date
 }
 
+export interface AccountSmsBinding {
+  account_id: string;
+  thread_id: string;
+  sender_address: string;
+  min_date_ms: number;
+  last_sms_balance?: number | null;
+  last_sms_balance_currency?: string | null;
+  last_sms_balance_date_ms?: number | null;
+  dismissed_balance_date_ms?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SmsSuggestionStatus = 'pending' | 'accepted' | 'dismissed' | 'reversed';
+
+export interface SmsSuggestion {
+  id: string;
+  sms_id: string;
+  account_id: string;
+  sender_address: string;
+  sms_date_ms: number;
+  date: string;
+  time: string;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  original_amount?: number | null;
+  original_currency?: string | null;
+  merchant?: string | null;
+  merchant_raw?: string | null;
+  category_id?: string | null;
+  remaining_balance?: number | null;
+  balance_currency?: string | null;
+  note?: string | null;
+  raw_body: string;
+  rule_id: string;
+  status: SmsSuggestionStatus;
+  transaction_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  // Joins
+  account_name?: string;
+  account_icon?: string | null;
+  category_name?: string | null;
+  category_icon?: string | null;
+}
+
+export interface AccountBalanceWarning {
+  account_id: string;
+  account_name: string;
+  account_icon: string | null;
+  currency: string;
+  app_balance: number;
+  sms_balance: number;
+  diff: number; // sms_balance - app_balance
+  sms_date_ms: number;
+  sender_address: string;
+}
+
 export interface SyncMeta {
   device_id: string;
   server_url: string;

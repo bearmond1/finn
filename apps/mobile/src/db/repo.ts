@@ -39,6 +39,21 @@ export {
   shiftNextAndAlterSchedule,
   formatRecurrenceSummary,
 } from './recurring';
+export {
+  getAccountSmsBinding,
+  listSmsBindings,
+  bindAccountSmsThread,
+  unbindAccountSmsThread,
+  updateAccountSmsBalance,
+  dismissAccountBalanceWarning,
+  listAccountBalanceWarnings,
+  applyOneTapBalanceAdjustment,
+  listPendingSmsSuggestions,
+  updateSmsSuggestionCategory,
+  acceptSmsSuggestion,
+  dismissSmsSuggestion,
+  dismissAllPendingSmsSuggestions,
+} from './sms';
 
 export function getSystemTimezoneString(): string {
   const offsetMinutes = -new Date().getTimezoneOffset();

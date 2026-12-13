@@ -135,6 +135,55 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
     );
   `);
 
+  // Account -> SMS thread bindings (1 thread bound per account)
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS account_sms_bindings (
+      account_id                TEXT PRIMARY KEY,
+      thread_id                 TEXT NOT NULL,
+      sender_address            TEXT NOT NULL,
+      min_date_ms               INTEGER NOT NULL DEFAULT 0,
+      last_sms_balance          REAL,
+      last_sms_balance_currency TEXT,
+      last_sms_balance_date_ms  INTEGER,
+      dismissed_balance_date_ms INTEGER,
+      created_at                TEXT NOT NULL,
+      updated_at                TEXT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
+    );
+  `);
+
+  // Extracted SMS transaction suggestions & deduplication log
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS sms_suggestions (
+      id                TEXT PRIMARY KEY,
+      sms_id            TEXT NOT NULL,
+      account_id        TEXT NOT NULL,
+      sender_address    TEXT NOT NULL,
+      sms_date_ms       INTEGER NOT NULL,
+      date              TEXT NOT NULL,
+      time              TEXT NOT NULL,
+      type              TEXT NOT NULL,
+      amount            REAL NOT NULL,
+      currency          TEXT NOT NULL,
+      original_amount   REAL,
+      original_currency TEXT,
+      merchant          TEXT,
+      merchant_raw      TEXT,
+      category_id       TEXT,
+      remaining_balance REAL,
+      balance_currency  TEXT,
+      note              TEXT,
+      raw_body          TEXT NOT NULL,
+      rule_id           TEXT NOT NULL,
+      status            TEXT NOT NULL DEFAULT 'pending',
+      transaction_id    TEXT,
+      created_at        TEXT NOT NULL,
+      updated_at        TEXT NOT NULL,
+      UNIQUE(account_id, sms_id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
+    );
+  `);
+
   // Sync metadata table
   db.execSync(`
     CREATE TABLE IF NOT EXISTS sync_meta (

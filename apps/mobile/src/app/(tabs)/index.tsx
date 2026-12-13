@@ -14,38 +14,67 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
+import { CategoryTreeModal } from '@/components/category-tree-modal';
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import {
+  acceptSmsSuggestion,
+  applyOneTapBalanceAdjustment,
   approveRecurringOccurrence,
+  dismissAccountBalanceWarning,
+  dismissAllPendingSmsSuggestions,
+  dismissSmsSuggestion,
+  getAccountSmsBinding,
   getBaseCurrency,
   getCurrentDateString,
+  listAccountBalanceWarnings,
   listAccounts,
+  listCategories,
   listPendingApprovalRecurring,
+  listPendingSmsSuggestions,
+  listSmsBindings,
   listTransactions,
   processAutoSubmitRecurring,
   shiftNextAndAlterSchedule,
   shiftNextAndKeepSchedule,
   skipRecurringOccurrence,
+  updateSmsSuggestionCategory,
 } from '@/db/repo';
-import { Account, RecurringTransaction, Transaction } from '@/db/types';
+import {
+  Account,
+  AccountBalanceWarning,
+  Category,
+  RecurringTransaction,
+  SmsSuggestion,
+  Transaction,
+} from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import {
   convertToBaseCurrency,
   getCachedOrFallbackRates,
   getExchangeRates,
 } from '@/services/exchange-rates';
+import { isAndroidSmsSupported, syncBoundSmsThreads } from '@/services/sms-sync';
 import { formatMoney } from '@/utils/format';
 
-type FeedShiftIntent =
-  | { mode: 'alter' | 'keep'; rule: RecurringTransaction }
-  | null;
+type FeedShiftIntent = { mode: 'alter' | 'keep'; rule: RecurringTransaction } | null;
 
 export default function FeedScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<RecurringTransaction[]>([]);
+
+  const [smsBindingsCount, setSmsBindingsCount] = useState(0);
+  const [smsSuggestions, setSmsSuggestions] = useState<SmsSuggestion[]>([]);
+  const [showAllSuggestions, setShowAllSuggestions] = useState(false);
+  const [balanceWarnings, setBalanceWarnings] = useState<AccountBalanceWarning[]>([]);
+  const [editingSuggestionCat, setEditingSuggestionCat] = useState<SmsSuggestion | null>(null);
+  const [accountChooserVisible, setAccountChooserVisible] = useState(false);
+  const [bindTargetAccount, setBindTargetAccount] = useState<Account | null>(null);
+
   const [baseCurrency, setBaseCurrency] = useState('USD');
   const [fxRates, setFxRates] = useState<Record<string, number>>({});
   const [fxSource, setFxSource] = useState<'live' | 'cache' | 'fallback'>('cache');
@@ -56,16 +85,20 @@ export default function FeedScreen() {
 
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
-  const loadData = useCallback(() => {
+  const refreshLocalState = useCallback(() => {
     try {
       processAutoSubmitRecurring();
-      const pending = listPendingApprovalRecurring();
-      setPendingApprovals(pending);
+      setPendingApprovals(listPendingApprovalRecurring());
 
       const accs = listAccounts();
       setAccounts(accs);
-      const txns = listTransactions(100, 0, selectedAccountId);
-      setTransactions(txns);
+      setCategories(listCategories(false));
+      setTransactions(listTransactions(100, 0, selectedAccountId));
+
+      const bindings = listSmsBindings();
+      setSmsBindingsCount(bindings.length);
+      setSmsSuggestions(listPendingSmsSuggestions(selectedAccountId));
+      setBalanceWarnings(listAccountBalanceWarnings(selectedAccountId));
 
       const base = getBaseCurrency();
       setBaseCurrency(base);
@@ -87,36 +120,43 @@ export default function FeedScreen() {
     }
   }, [selectedAccountId]);
 
+  const syncSmsAndReload = useCallback(async () => {
+    refreshLocalState();
+    if (isAndroidSmsSupported()) {
+      await syncBoundSmsThreads(selectedAccountId);
+      refreshLocalState();
+    }
+  }, [refreshLocalState, selectedAccountId]);
+
   useFocusEffect(
     useCallback(() => {
-      loadData();
-      // Re-check time-gated recurring approvals every 20s while Feed is visible
+      syncSmsAndReload();
       const intervalId = setInterval(() => {
         const autoCreated = processAutoSubmitRecurring();
         const dueNow = listPendingApprovalRecurring();
         if (autoCreated > 0) {
-          loadData();
+          refreshLocalState();
         } else {
           setPendingApprovals(dueNow);
         }
       }, 20000);
 
       return () => clearInterval(intervalId);
-    }, [loadData])
+    }, [refreshLocalState, syncSmsAndReload])
   );
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        loadData();
+        syncSmsAndReload();
       }
     });
     return () => sub.remove();
-  }, [loadData]);
+  }, [syncSmsAndReload]);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    loadData();
+    await syncSmsAndReload();
     const base = getBaseCurrency();
     const res = await getExchangeRates(base, true);
     setFxRates(res.rates);
@@ -147,106 +187,315 @@ export default function FeedScreen() {
     }
   };
 
-  const handleApprove = (rule: RecurringTransaction) => {
+  const handleApproveRecurring = (rule: RecurringTransaction) => {
     try {
       approveRecurringOccurrence(rule.id);
-      loadData();
+      refreshLocalState();
     } catch (e: any) {
       Alert.alert('Approval Failed', e.message || 'Could not record transaction.');
     }
   };
 
-  const handleSkip = (rule: RecurringTransaction) => {
+  const handleSkipRecurring = (rule: RecurringTransaction) => {
     try {
       skipRecurringOccurrence(rule.id);
-      loadData();
+      refreshLocalState();
     } catch (e: any) {
       Alert.alert('Skip Failed', e.message || 'Could not skip occurrence.');
     }
   };
 
+  const handleAcceptSms = (item: SmsSuggestion) => {
+    try {
+      acceptSmsSuggestion(item.id);
+      refreshLocalState();
+    } catch (e: any) {
+      Alert.alert('Could Not Add', e.message || 'Failed to record suggested transaction.');
+    }
+  };
+
+  const handleDismissSms = (item: SmsSuggestion) => {
+    dismissSmsSuggestion(item.id);
+    refreshLocalState();
+  };
+
+  const handleOpenBindFlow = () => {
+    if (selectedAccountId) {
+      const target = accounts.find((a) => a.id === selectedAccountId) || null;
+      if (target) {
+        setBindTargetAccount(target);
+        return;
+      }
+    }
+    if (accounts.length === 1) {
+      setBindTargetAccount(accounts[0]);
+      return;
+    }
+    setAccountChooserVisible(true);
+  };
+
+  const visibleSuggestions = useMemo(
+    () => (showAllSuggestions ? smsSuggestions : smsSuggestions.slice(0, 3)),
+    [showAllSuggestions, smsSuggestions]
+  );
+
   const todayStr = getCurrentDateString();
+
+  const renderFeedTopBlocks = () => (
+    <View style={styles.topBlocksWrap}>
+      {/* 1. Recurring Transactions Waiting for Approval Today (Hidden when empty) */}
+      {pendingApprovals.length > 0 && (
+        <View style={styles.approvalSection}>
+          <View style={styles.approvalHeaderRow}>
+            <Text style={styles.approvalSectionTitle}>
+              Waiting for Approval ({pendingApprovals.length})
+            </Text>
+            <TouchableOpacity onPress={() => router.push('/recurring' as any)}>
+              <Text style={styles.approvalManageLink}>All Recurring ›</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.approvalList}>
+            {pendingApprovals.map((item) => {
+              const isIncome = item.type === 'income';
+              const isTransfer = item.type === 'transfer';
+              const sign = isIncome ? '+' : isTransfer ? '⇄' : '-';
+              const amountColor = isIncome ? '#2E7D32' : isTransfer ? '#1565C0' : '#D32F2F';
+              const timeBadge = item.scheduled_time
+                ? `⏰ ${item.scheduled_time.slice(0, 5)}`
+                : 'All day';
+              const dateLabel =
+                item.effective_next_date === todayStr
+                  ? timeBadge
+                  : `${item.effective_next_date} • ${timeBadge}`;
+
+              return (
+                <View key={item.id} style={styles.approvalCard}>
+                  <View style={styles.approvalTopRow}>
+                    <View style={styles.approvalLeft}>
+                      <View style={styles.approvalIconBox}>
+                        <Text style={styles.txnIcon}>
+                          {isTransfer ? '⇄' : item.category_icon || '↻'}
+                        </Text>
+                      </View>
+                      <View style={styles.txnDetails}>
+                        <Text style={styles.txnTitle} numberOfLines={1}>
+                          {item.payee ||
+                            (isTransfer && item.to_account_name
+                              ? `Transfer to ${item.to_account_name}`
+                              : item.category_name || 'Recurring Payment')}
+                        </Text>
+                        <Text style={styles.approvalMeta} numberOfLines={1}>
+                          {item.account_name} • {dateLabel}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={[styles.txnAmount, { color: amountColor }]}>
+                      {sign} {item.currency} {formatMoney(item.amount)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.approvalActions}>
+                    <TouchableOpacity
+                      style={styles.approveBtn}
+                      onPress={() => handleApproveRecurring(item)}>
+                      <Text style={styles.approveBtnText}>✓ Approve</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.shiftBtn}
+                      onPress={() => setShiftChoiceRule(item)}>
+                      <Text style={styles.shiftBtnText}>Shift Date</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.skipBtn}
+                      onPress={() => handleSkipRecurring(item)}>
+                      <Text style={styles.skipBtnText}>Skip</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {/* 2. SMS Balance Mismatch Warnings with 1-Tap Adjustment */}
+      {balanceWarnings.map((w) => (
+        <View key={`warn-${w.account_id}`} style={styles.balanceWarnCard}>
+          <View style={styles.balanceWarnTop}>
+            <Text style={styles.balanceWarnText}>
+              ⚠️ {w.account_name}: SMS balance ({w.currency} {formatMoney(w.sms_balance)}) differs
+              by {w.diff > 0 ? '+' : ''}
+              {formatMoney(w.diff)} {w.currency}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                dismissAccountBalanceWarning(w.account_id);
+                refreshLocalState();
+              }}
+              hitSlop={8}>
+              <Text style={styles.balanceWarnDismiss}>✕</Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity
+            style={styles.balanceWarnAdjustBtn}
+            onPress={() => {
+              applyOneTapBalanceAdjustment(w.account_id);
+              refreshLocalState();
+            }}>
+            <Text style={styles.balanceWarnAdjustText}>
+              Create {w.diff > 0 ? '+' : '-'}
+              {formatMoney(Math.abs(w.diff))} {w.currency} Adjustment
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+
+      {/* 3. Suggested Transactions Block (Pulled from Bound SMS Threads) */}
+      {smsSuggestions.length > 0 ? (
+        <View style={styles.smsSection}>
+          <View style={styles.smsHeaderRow}>
+            <Text style={styles.smsSectionTitle}>
+              💬 Suggested from SMS ({smsSuggestions.length})
+            </Text>
+            <View style={styles.smsHeaderActions}>
+              <TouchableOpacity onPress={() => syncSmsAndReload()}>
+                <Text style={styles.smsActionLink}>↻ Scan</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  Alert.alert(
+                    'Dismiss All Suggestions',
+                    `Dismiss ${smsSuggestions.length} suggested SMS transaction(s)?`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Dismiss All',
+                        style: 'destructive',
+                        onPress: () => {
+                          dismissAllPendingSmsSuggestions(selectedAccountId);
+                          refreshLocalState();
+                        },
+                      },
+                    ]
+                  );
+                }}>
+                <Text style={styles.smsDismissAllLink}>Dismiss all</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.smsList}>
+            {visibleSuggestions.map((s) => {
+              const isIncome = s.type === 'income';
+              const sign = isIncome ? '+' : '-';
+              const amountColor = isIncome ? '#2E7D32' : '#D32F2F';
+
+              return (
+                <View key={s.id} style={styles.smsCard}>
+                  <View style={styles.smsCardTop}>
+                    <View style={styles.smsCardLeft}>
+                      <TouchableOpacity
+                        style={styles.smsCatIconBox}
+                        onPress={() => setEditingSuggestionCat(s)}>
+                        <Text style={styles.txnIcon}>{s.category_icon || '📦'}</Text>
+                      </TouchableOpacity>
+                      <View style={styles.txnDetails}>
+                        <Text style={styles.txnTitle} numberOfLines={1}>
+                          {s.merchant ||
+                            (isIncome ? 'Incoming Bank Transfer' : 'Bank Transfer / Debit')}
+                        </Text>
+                        <Text style={styles.smsMeta} numberOfLines={1}>
+                          {s.account_name} • {s.date} {s.time.slice(0, 5)}
+                        </Text>
+                        {s.note && (
+                          <Text style={styles.smsFxNote} numberOfLines={1}>
+                            {s.note}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+
+                    <Text style={[styles.txnAmount, { color: amountColor }]}>
+                      {sign} {s.currency} {formatMoney(s.amount)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.smsCardActions}>
+                    <TouchableOpacity
+                      style={styles.smsCatChip}
+                      onPress={() => setEditingSuggestionCat(s)}>
+                      <Text style={styles.smsCatChipText} numberOfLines={1}>
+                        {s.category_icon || '📦'} {s.category_name || 'Category'} ▾
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.smsAddBtn}
+                      onPress={() => handleAcceptSms(s)}>
+                      <Text style={styles.smsAddBtnText}>✓ Add</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.smsDismissBtn}
+                      onPress={() => handleDismissSms(s)}>
+                      <Text style={styles.smsDismissBtnText}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+
+          {smsSuggestions.length > 3 && (
+            <TouchableOpacity
+              style={styles.showMoreBtn}
+              onPress={() => setShowAllSuggestions((v) => !v)}>
+              <Text style={styles.showMoreText}>
+                {showAllSuggestions
+                  ? 'Show fewer'
+                  : `Show all ${smsSuggestions.length} suggested transactions`}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : (
+        Platform.OS === 'android' &&
+        smsBindingsCount === 0 &&
+        accounts.length > 0 && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.smsSetupBanner}
+            onPress={handleOpenBindFlow}>
+            <View style={styles.smsSetupLeft}>
+              <Text style={styles.smsSetupTitle}>💬 Suggested Transactions from SMS</Text>
+              <Text style={styles.smsSetupSub}>
+                Pick an account and bind its bank SMS thread (TBC, Credo) to pull transactions
+                automatically.
+              </Text>
+            </View>
+            <Text style={styles.smsSetupArrow}>Bind ›</Text>
+          </TouchableOpacity>
+        )
+      )}
+
+      {/* Section Title for Recent Activity */}
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>Recent Activity</Text>
+        {selectedAccountId && (
+          <TouchableOpacity
+            onPress={() => router.push(`/account/${selectedAccountId}` as any)}>
+            <Text style={styles.accountDetailLink}>Account details ›</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
-        {/* Top Section: Recurring Transactions Waiting for Approval Today (Hidden when empty) */}
-        {pendingApprovals.length > 0 && (
-          <View style={styles.approvalSection}>
-            <View style={styles.approvalHeaderRow}>
-              <Text style={styles.approvalSectionTitle}>
-                Waiting for Approval ({pendingApprovals.length})
-              </Text>
-              <TouchableOpacity onPress={() => router.push('/recurring' as any)}>
-                <Text style={styles.approvalManageLink}>All Recurring ›</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.approvalList}>
-              {pendingApprovals.map((item) => {
-                const isIncome = item.type === 'income';
-                const isTransfer = item.type === 'transfer';
-                const sign = isIncome ? '+' : isTransfer ? '⇄' : '-';
-                const amountColor = isIncome ? '#2E7D32' : isTransfer ? '#1565C0' : '#D32F2F';
-                const timeBadge = item.scheduled_time
-                  ? `⏰ ${item.scheduled_time.slice(0, 5)}`
-                  : 'All day';
-                const dateLabel =
-                  item.effective_next_date === todayStr
-                    ? timeBadge
-                    : `${item.effective_next_date} • ${timeBadge}`;
-
-                return (
-                  <View key={item.id} style={styles.approvalCard}>
-                    <View style={styles.approvalTopRow}>
-                      <View style={styles.approvalLeft}>
-                        <View style={styles.approvalIconBox}>
-                          <Text style={styles.txnIcon}>
-                            {isTransfer ? '⇄' : item.category_icon || '↻'}
-                          </Text>
-                        </View>
-                        <View style={styles.txnDetails}>
-                          <Text style={styles.txnTitle} numberOfLines={1}>
-                            {item.payee ||
-                              (isTransfer && item.to_account_name
-                                ? `Transfer to ${item.to_account_name}`
-                                : item.category_name || 'Recurring Payment')}
-                          </Text>
-                          <Text style={styles.approvalMeta} numberOfLines={1}>
-                            {item.account_name} • {dateLabel}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <Text style={[styles.txnAmount, { color: amountColor }]}>
-                        {sign} {item.currency} {formatMoney(item.amount)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.approvalActions}>
-                      <TouchableOpacity
-                        style={styles.approveBtn}
-                        onPress={() => handleApprove(item)}>
-                        <Text style={styles.approveBtnText}>✓ Approve</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.shiftBtn}
-                        onPress={() => setShiftChoiceRule(item)}>
-                        <Text style={styles.shiftBtnText}>Shift Date</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.skipBtn}
-                        onPress={() => handleSkip(item)}>
-                        <Text style={styles.skipBtnText}>Skip</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
         {/* Header / Net Worth Banner in Base Currency */}
         <View style={styles.header}>
           <View style={styles.headerTopRow}>
@@ -256,6 +505,11 @@ export default function FeedScreen() {
                 <Text style={styles.fxCaption}>
                   {fxSource === 'fallback' ? 'Approx offline FX' : 'Converted FX'}
                 </Text>
+              )}
+              {Platform.OS === 'android' && (
+                <TouchableOpacity style={styles.smsPill} onPress={handleOpenBindFlow}>
+                  <Text style={styles.smsPillText}>💬 SMS</Text>
+                </TouchableOpacity>
               )}
               <TouchableOpacity
                 style={styles.recurringPill}
@@ -317,23 +571,14 @@ export default function FeedScreen() {
           </ScrollView>
         </View>
 
-        {/* Transactions List */}
+        {/* Scrollable Feed (Pending Approvals + Balance Warning + SMS Suggestions + Activity) */}
         <View style={styles.transactionsSection}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent Activity</Text>
-            {selectedAccountId && (
-              <TouchableOpacity
-                onPress={() => router.push(`/account/${selectedAccountId}` as any)}>
-                <Text style={styles.accountDetailLink}>Account details ›</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
           <FlatList
             ref={magnetic.scrollRef}
             {...magnetic.scrollProps}
             data={transactions}
             keyExtractor={(item) => item.id}
+            ListHeaderComponent={renderFeedTopBlocks}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
             contentContainerStyle={[
               styles.listContent,
@@ -413,6 +658,78 @@ export default function FeedScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Account Chooser for SMS Thread Binding ("Pick account -> Bind SMS thread -> SMS window") */}
+      <KeyboardSheetModal
+        visible={accountChooserVisible}
+        onClose={() => setAccountChooserVisible(false)}>
+        <View style={styles.shiftModalWrap}>
+          <Text style={styles.shiftModalTitle}>Pick Account to Bind SMS Thread</Text>
+          {accounts.map((acc) => {
+            const existingBind = getAccountSmsBinding(acc.id);
+            return (
+              <TouchableOpacity
+                key={acc.id}
+                style={styles.accountPickRow}
+                onPress={() => {
+                  setAccountChooserVisible(false);
+                  setBindTargetAccount(acc);
+                }}>
+                <View style={styles.accountPickLeft}>
+                  <Text style={styles.accountPickIcon}>{acc.icon || '💳'}</Text>
+                  <View>
+                    <Text style={styles.accountPickName}>
+                      {acc.name} ({acc.currency})
+                    </Text>
+                    <Text style={styles.accountPickSub}>
+                      {existingBind
+                        ? `Bound to "${existingBind.sender_address}"`
+                        : 'No SMS thread bound'}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.smsActionLink}>
+                  {existingBind ? 'Change ›' : 'Bind ›'}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+          <TouchableOpacity
+            style={styles.shiftCancelBtn}
+            onPress={() => setAccountChooserVisible(false)}>
+            <Text style={styles.shiftCancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardSheetModal>
+
+      {/* SMS-Like Conversation Thread Picker Window */}
+      <SmsThreadPickerModal
+        visible={bindTargetAccount !== null}
+        account={bindTargetAccount}
+        currentBinding={bindTargetAccount ? getAccountSmsBinding(bindTargetAccount.id) : null}
+        onBound={() => refreshLocalState()}
+        onClose={() => setBindTargetAccount(null)}
+      />
+
+      {/* Category Picker for Tweaking an SMS Suggestion Before Adding */}
+      <CategoryTreeModal
+        visible={editingSuggestionCat !== null}
+        categories={categories}
+        type={editingSuggestionCat?.type || 'expense'}
+        selectedCategoryId={editingSuggestionCat?.category_id}
+        onSelect={(cat) => {
+          if (editingSuggestionCat) {
+            updateSmsSuggestionCategory(editingSuggestionCat.id, cat.id);
+            setEditingSuggestionCat(null);
+            refreshLocalState();
+          }
+        }}
+        onClose={() => setEditingSuggestionCat(null)}
+        onManage={() => {
+          setEditingSuggestionCat(null);
+          router.push('/categories' as any);
+        }}
+      />
+
       {/* Quick Shift Mode Chooser Sheet from Feed */}
       <KeyboardSheetModal
         visible={shiftChoiceRule !== null}
@@ -482,7 +799,7 @@ export default function FeedScreen() {
             } else {
               shiftNextAndKeepSchedule(current.rule.id, val.date);
             }
-            loadData();
+            refreshLocalState();
           } catch (e: any) {
             Alert.alert('Shift Failed', e.message || 'Could not shift recurring schedule.');
           }
@@ -501,9 +818,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  topBlocksWrap: {
+    gap: 12,
+    marginBottom: 4,
+  },
   approvalSection: {
-    marginHorizontal: 20,
-    marginTop: 12,
     backgroundColor: '#FFF9EB',
     borderRadius: 16,
     padding: 12,
@@ -604,6 +923,204 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 12,
   },
+  balanceWarnCard: {
+    backgroundColor: '#FFF8E1',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    gap: 8,
+  },
+  balanceWarnTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  balanceWarnText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#8D5100',
+    lineHeight: 17,
+  },
+  balanceWarnDismiss: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#8D5100',
+    paddingHorizontal: 4,
+  },
+  balanceWarnAdjustBtn: {
+    backgroundColor: '#F59F00',
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  balanceWarnAdjustText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  smsSection: {
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    gap: 8,
+  },
+  smsHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  smsSectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1D4ED8',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  smsHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  smsActionLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
+  smsDismissAllLink: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#6C757D',
+  },
+  smsList: {
+    gap: 8,
+  },
+  smsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    gap: 8,
+  },
+  smsCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  smsCardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
+  },
+  smsCatIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  smsMeta: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
+  },
+  smsFxNote: {
+    fontSize: 11,
+    color: '#1D4ED8',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  smsCardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  smsCatChip: {
+    flex: 1.5,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#DEE2E6',
+    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+  },
+  smsCatChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#495057',
+  },
+  smsAddBtn: {
+    flex: 1.1,
+    backgroundColor: '#007AFF',
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  smsAddBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  smsDismissBtn: {
+    width: 34,
+    height: 33,
+    backgroundColor: '#F1F3F5',
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smsDismissBtnText: {
+    color: '#6C757D',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  showMoreBtn: {
+    paddingVertical: 4,
+    alignItems: 'center',
+  },
+  showMoreText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  smsSetupBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    gap: 10,
+  },
+  smsSetupLeft: {
+    flex: 1,
+  },
+  smsSetupTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  smsSetupSub: {
+    fontSize: 12,
+    color: '#475569',
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  smsSetupArrow: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
   header: {
     paddingHorizontal: 20,
     paddingTop: 14,
@@ -617,7 +1134,7 @@ const styles = StyleSheet.create({
   headerRightTools: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   headerSubtitle: {
     fontSize: 13,
@@ -630,6 +1147,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#868E96',
     fontWeight: '500',
+  },
+  smsPill: {
+    backgroundColor: '#EFF6FF',
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 12,
+  },
+  smsPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1D4ED8',
   },
   recurringPill: {
     backgroundColor: '#E7F1FF',
@@ -692,13 +1220,14 @@ const styles = StyleSheet.create({
   transactionsSection: {
     flex: 1,
     paddingHorizontal: 20,
-    marginTop: 8,
+    marginTop: 4,
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginTop: 2,
+    marginBottom: 4,
   },
   sectionTitle: {
     fontSize: 18,
@@ -790,7 +1319,7 @@ const styles = StyleSheet.create({
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 60,
+    paddingTop: 50,
     paddingHorizontal: 20,
   },
   emptyIcon: {
@@ -829,6 +1358,35 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: '400',
     lineHeight: 34,
+  },
+  accountPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+    borderRadius: 14,
+    padding: 13,
+  },
+  accountPickLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  accountPickIcon: {
+    fontSize: 20,
+  },
+  accountPickName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  accountPickSub: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
   },
   shiftModalWrap: {
     gap: 10,

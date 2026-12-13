@@ -1,0 +1,6 @@
+{
+  "name": "finn-sms",
+  "version": "1.0.0",
+  "description": "Local Android SMS inbox reader module for Finn",
+  "main": "index.ts"
+}

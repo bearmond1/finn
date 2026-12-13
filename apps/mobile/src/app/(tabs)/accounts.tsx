@@ -15,9 +15,10 @@ import { router, useFocusEffect } from 'expo-router';
 import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
+import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import { CURRENCY_BY_CODE, deduceSuggestedCurrencies } from '@/constants/currencies';
-import { createAccount, listAccounts } from '@/db/repo';
-import { Account, AccountType } from '@/db/types';
+import { createAccount, listAccounts, listSmsBindings } from '@/db/repo';
+import { Account, AccountSmsBinding, AccountType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { useLocationSnapshot } from '@/services/location';
 import { formatMoney } from '@/utils/format';
@@ -35,6 +36,8 @@ export default function AccountsScreen() {
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [bindingsByAccount, setBindingsByAccount] = useState<Record<string, AccountSmsBinding>>({});
+  const [smsTargetAccount, setSmsTargetAccount] = useState<Account | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
 
@@ -48,6 +51,11 @@ export default function AccountsScreen() {
     try {
       const accs = listAccounts(true);
       setAccounts(accs);
+      const map: Record<string, AccountSmsBinding> = {};
+      for (const b of listSmsBindings()) {
+        map[b.account_id] = b;
+      }
+      setBindingsByAccount(map);
     } catch (e) {
       console.error('Error loading accounts:', e);
     }
@@ -135,45 +143,60 @@ export default function AccountsScreen() {
             styles.listContent,
             { paddingBottom: magnetic.spacerHeight },
           ]}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              activeOpacity={0.7}
-              style={[styles.accountCard, item.archived && styles.accountCardArchived]}
-              onPress={() => router.push(`/account/${item.id}` as any)}>
-              <View style={styles.cardLeft}>
-                <View style={styles.accountIconBox}>
-                  <Text style={styles.accountIcon}>{item.icon || '💳'}</Text>
-                </View>
-                <View style={styles.cardInfo}>
-                  <View style={styles.nameRow}>
-                    <Text style={styles.accountName} numberOfLines={1}>
-                      {item.name}
+          renderItem={({ item }) => {
+            const boundSms = bindingsByAccount[item.id];
+            return (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.accountCard, item.archived && styles.accountCardArchived]}
+                onPress={() => router.push(`/account/${item.id}` as any)}>
+                <View style={styles.cardLeft}>
+                  <View style={styles.accountIconBox}>
+                    <Text style={styles.accountIcon}>{item.icon || '💳'}</Text>
+                  </View>
+                  <View style={styles.cardInfo}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.accountName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      {item.archived && (
+                        <View style={styles.archivedBadge}>
+                          <Text style={styles.archivedBadgeText}>Archived</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.accountType}>
+                      {item.type.toUpperCase()} • {item.currency}
                     </Text>
-                    {item.archived && (
-                      <View style={styles.archivedBadge}>
-                        <Text style={styles.archivedBadgeText}>Archived</Text>
-                      </View>
+                    {!item.archived && (
+                      <TouchableOpacity
+                        style={[styles.smsChip, boundSms && styles.smsChipBound]}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          setSmsTargetAccount(item);
+                        }}>
+                        <Text style={[styles.smsChipText, boundSms && styles.smsChipTextBound]}>
+                          {boundSms ? `💬 ${boundSms.sender_address}` : '💬 Bind SMS thread'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {item.note && (
+                      <Text style={styles.accountNote} numberOfLines={1}>
+                        {item.note}
+                      </Text>
                     )}
                   </View>
-                  <Text style={styles.accountType}>
-                    {item.type.toUpperCase()} • {item.currency}
-                  </Text>
-                  {item.note && (
-                    <Text style={styles.accountNote} numberOfLines={1}>
-                      {item.note}
-                    </Text>
-                  )}
                 </View>
-              </View>
 
-              <View style={styles.cardRightWrap}>
-                <Text style={styles.balanceText}>
-                  {item.currency} {formatMoney(item.balance || 0)}
-                </Text>
-                <Text style={styles.chevron}>›</Text>
-              </View>
-            </TouchableOpacity>
-          )}
+                <View style={styles.cardRightWrap}>
+                  <Text style={styles.balanceText}>
+                    {item.currency} {formatMoney(item.balance || 0)}
+                  </Text>
+                  <Text style={styles.chevron}>›</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }}
         />
 
         {/* Keyboard-Safe Create Account Modal — Extended Single-Screen Height */}
@@ -285,6 +308,14 @@ export default function AccountsScreen() {
           onSelect={(code) => setCurrency(code)}
           onClose={() => setCurrencyPickerVisible(false)}
         />
+
+        <SmsThreadPickerModal
+          visible={smsTargetAccount !== null}
+          account={smsTargetAccount}
+          currentBinding={smsTargetAccount ? bindingsByAccount[smsTargetAccount.id] || null : null}
+          onBound={() => loadAccounts()}
+          onClose={() => setSmsTargetAccount(null)}
+        />
       </View>
     </SafeAreaView>
   );
@@ -395,6 +426,26 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#ADB5BD',
     marginTop: 2,
+  },
+  smsChip: {
+    alignSelf: 'flex-start',
+    marginTop: 5,
+    backgroundColor: '#F1F3F5',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+  },
+  smsChipBound: {
+    backgroundColor: '#E7F1FF',
+  },
+  smsChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#495057',
+  },
+  smsChipTextBound: {
+    color: '#007AFF',
+    fontWeight: '700',
   },
   cardRightWrap: {
     flexDirection: 'row',

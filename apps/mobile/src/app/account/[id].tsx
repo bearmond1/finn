@@ -14,9 +14,26 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { EmojiPicker } from '@/components/emoji-picker';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
-import { getAccount, listTransactions, updateAccount } from '@/db/repo';
-import { Account, AccountType, Transaction } from '@/db/types';
+import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
+import {
+  applyOneTapBalanceAdjustment,
+  dismissAccountBalanceWarning,
+  getAccount,
+  getAccountSmsBinding,
+  listAccountBalanceWarnings,
+  listTransactions,
+  unbindAccountSmsThread,
+  updateAccount,
+} from '@/db/repo';
+import {
+  Account,
+  AccountBalanceWarning,
+  AccountSmsBinding,
+  AccountType,
+  Transaction,
+} from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { syncBoundSmsThreads } from '@/services/sms-sync';
 import { formatMoney } from '@/utils/format';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
@@ -33,6 +50,9 @@ export default function AccountDetailScreen() {
 
   const [account, setAccount] = useState<Account | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [smsBinding, setSmsBinding] = useState<AccountSmsBinding | null>(null);
+  const [balanceWarning, setBalanceWarning] = useState<AccountBalanceWarning | null>(null);
+  const [smsPickerVisible, setSmsPickerVisible] = useState(false);
 
   const [editVisible, setEditVisible] = useState(false);
   const [name, setName] = useState('');
@@ -53,6 +73,8 @@ export default function AccountDetailScreen() {
         setIcon(acc.icon || '💳');
         setNote(acc.note || '');
         setTransactions(listTransactions(200, 0, acc.id));
+        setSmsBinding(getAccountSmsBinding(acc.id));
+        setBalanceWarning(listAccountBalanceWarnings(acc.id)[0] || null);
       }
     } catch (e) {
       console.error('Error loading account detail:', e);
@@ -62,7 +84,12 @@ export default function AccountDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       loadAccount();
-    }, [loadAccount])
+      if (id) {
+        syncBoundSmsThreads(String(id)).then(() => {
+          loadAccount();
+        });
+      }
+    }, [id, loadAccount])
   );
 
   const handleSaveEdit = () => {
@@ -200,6 +227,94 @@ export default function AccountDetailScreen() {
               </View>
             </View>
 
+            {/* SMS Thread Binding & Balance Reconciliation Card */}
+            <View style={styles.smsCard}>
+              <View style={styles.smsHeaderRow}>
+                <View style={styles.smsTitleCol}>
+                  <Text style={styles.smsCardTitle}>SMS Transaction Sync</Text>
+                  <Text style={styles.smsCardSub}>
+                    {smsBinding
+                      ? `Bound to "${smsBinding.sender_address}"`
+                      : 'Bind a bank SMS thread to suggest transactions for this account'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.smsBindBtn}
+                  onPress={() => setSmsPickerVisible(true)}>
+                  <Text style={styles.smsBindBtnText}>
+                    {smsBinding ? 'Change Thread' : '💬 Bind SMS'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {smsBinding && (
+                <View style={styles.smsMetaRow}>
+                  <Text style={styles.smsMetaText}>
+                    {smsBinding.last_sms_balance != null
+                      ? `Latest SMS Balance: ${smsBinding.last_sms_balance_currency || account.currency} ${formatMoney(Number(smsBinding.last_sms_balance))}`
+                      : 'No balance line seen in recent SMS'}
+                  </Text>
+                  <View style={styles.smsInlineActions}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        syncBoundSmsThreads(account.id).then(() => loadAccount());
+                      }}>
+                      <Text style={styles.smsLinkAction}>Scan</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Alert.alert(
+                          'Unbind SMS Thread',
+                          `Stop reading "${smsBinding.sender_address}" into "${account.name}"?`,
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Unbind',
+                              style: 'destructive',
+                              onPress: () => {
+                                unbindAccountSmsThread(account.id);
+                                loadAccount();
+                              },
+                            },
+                          ]
+                        );
+                      }}>
+                      <Text style={styles.smsUnbindAction}>Unbind</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              {balanceWarning && (
+                <View style={styles.warningBox}>
+                  <Text style={styles.warningText}>
+                    ⚠️ Bank SMS balance ({balanceWarning.currency}{' '}
+                    {formatMoney(balanceWarning.sms_balance)}) differs from app balance by{' '}
+                    {balanceWarning.diff > 0 ? '+' : ''}
+                    {formatMoney(balanceWarning.diff)} {balanceWarning.currency}
+                  </Text>
+                  <View style={styles.warningActions}>
+                    <TouchableOpacity
+                      style={styles.adjustBtn}
+                      onPress={() => {
+                        applyOneTapBalanceAdjustment(account.id);
+                        loadAccount();
+                      }}>
+                      <Text style={styles.adjustBtnText}>Adjust in 1 Tap</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.ignoreWarnBtn}
+                      onPress={() => {
+                        dismissAccountBalanceWarning(account.id);
+                        loadAccount();
+                      }}>
+                      <Text style={styles.ignoreWarnText}>Dismiss</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+            </View>
+
             <Text style={styles.sectionTitle}>
               Transactions ({transactions.length})
             </Text>
@@ -332,6 +447,14 @@ export default function AccountDetailScreen() {
           </View>
         </MagneticModalScrollView>
       </KeyboardSheetModal>
+
+      <SmsThreadPickerModal
+        visible={smsPickerVisible}
+        account={account}
+        currentBinding={smsBinding}
+        onBound={() => loadAccount()}
+        onClose={() => setSmsPickerVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -363,7 +486,119 @@ const styles = StyleSheet.create({
     padding: 20,
     borderWidth: 1,
     borderColor: '#E9ECEF',
+    marginBottom: 12,
+  },
+  smsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
     marginBottom: 18,
+    gap: 10,
+  },
+  smsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  smsTitleCol: {
+    flex: 1,
+  },
+  smsCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  smsCardSub: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginTop: 2,
+  },
+  smsBindBtn: {
+    backgroundColor: '#E7F1FF',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  smsBindBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
+  smsMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F3F5',
+    gap: 8,
+  },
+  smsMetaText: {
+    fontSize: 12,
+    color: '#495057',
+    flex: 1,
+  },
+  smsInlineActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  smsLinkAction: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
+  smsUnbindAction: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#C62828',
+  },
+  warningBox: {
+    backgroundColor: '#FFF8E1',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    gap: 8,
+  },
+  warningText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#8D5100',
+    lineHeight: 17,
+  },
+  warningActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  adjustBtn: {
+    flex: 2,
+    backgroundColor: '#F59F00',
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  adjustBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  ignoreWarnBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  ignoreWarnText: {
+    color: '#6C757D',
+    fontWeight: '600',
+    fontSize: 12,
   },
   heroTop: {
     flexDirection: 'row',
