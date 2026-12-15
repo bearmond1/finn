@@ -334,6 +334,7 @@ export default function FeedScreen() {
               ⚠️ {w.account_name}: SMS balance ({w.currency} {formatMoney(w.sms_balance)}) differs
               by {w.diff > 0 ? '+' : ''}
               {formatMoney(w.diff)} {w.currency}
+              {w.pending_delta && Math.abs(w.pending_delta) >= 0.01 ? ' (after pending SMS)' : ''}
             </Text>
             <TouchableOpacity
               onPress={() => {
@@ -419,6 +420,24 @@ export default function FeedScreen() {
                           <Text style={styles.smsFxNote} numberOfLines={1}>
                             {s.note}
                           </Text>
+                        )}
+                        {s.latitude != null && s.longitude != null && (
+                          <TouchableOpacity
+                            onPress={() =>
+                              router.push({
+                                pathname: '/map',
+                                params: {
+                                  lat: String(s.latitude),
+                                  lon: String(s.longitude),
+                                },
+                              } as any)
+                            }>
+                            <Text style={styles.smsLocationLink} numberOfLines={1}>
+                              📍{' '}
+                              {s.location_name ||
+                                `${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)}`}
+                            </Text>
+                          </TouchableOpacity>
                         )}
                       </View>
                     </View>
@@ -1137,6 +1156,12 @@ const styles = StyleSheet.create({
     color: '#6C757D',
     fontWeight: '700',
     fontSize: 13,
+  },
+  smsLocationLink: {
+    fontSize: 11,
+    color: '#007AFF',
+    fontWeight: '600',
+    marginTop: 2,
   },
   showMoreBtn: {
     paddingVertical: 4,

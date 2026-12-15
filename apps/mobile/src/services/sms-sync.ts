@@ -1,4 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
+import * as Location from 'expo-location';
 
 import {
   getAccount,
@@ -15,12 +16,19 @@ import {
   listMatchableTransactionsForAccount,
   markSmsReversed,
   MatchableAccountTransaction,
+  updateSmsSuggestionLocation,
   upsertSmsSuggestion,
 } from '@/db/sms';
 import { Account, TransactionType } from '@/db/types';
 import { convertToBaseCurrency, getCachedOrFallbackRates } from '@/services/exchange-rates';
+import { getLocationSnapshot } from '@/services/location';
 import { parseBankSms, ParsedBankSms } from '@/services/sms-parser';
-import { FinnSmsNative, NativeSmsMessage, NativeSmsThread } from '../../modules/finn-sms';
+import {
+  FinnSmsNative,
+  NativeSmsCapturedLocation,
+  NativeSmsMessage,
+  NativeSmsThread,
+} from '../../modules/finn-sms';
 
 const WARMUP_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000; // 14d warmup for exact FX balance delta
 const REVERSAL_PAIR_WINDOW_MS = 24 * 60 * 60 * 1000; // 24h window to pair card holds & reversals
@@ -44,19 +52,172 @@ export async function checkSmsPermission(): Promise<boolean> {
 export async function requestSmsPermission(): Promise<boolean> {
   if (Platform.OS !== 'android') return false;
   try {
-    const already = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-    if (already) return true;
-    const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS, {
-      title: 'Allow SMS Transaction Suggestions',
-      message:
-        'Finn reads only the bank SMS thread you bind to an account to suggest transactions and check account balances locally on your phone.',
-      buttonPositive: 'Allow',
-      buttonNegative: 'Cancel',
-    });
-    return status === PermissionsAndroid.RESULTS.GRANTED;
+    const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+    const receiveGranted = await PermissionsAndroid.check(
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+    );
+    if (readGranted && receiveGranted) return true;
+
+    const results = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+    ]);
+    return (
+      results[PermissionsAndroid.PERMISSIONS.READ_SMS] === PermissionsAndroid.RESULTS.GRANTED
+    );
   } catch {
     return false;
   }
+}
+
+export async function syncWatchedSmsSenders(): Promise<void> {
+  if (!isAndroidSmsSupported() || !FinnSmsNative) return;
+  try {
+    const bindings = listSmsBindings();
+    const senders = Array.from(
+      new Set(bindings.map((b) => b.sender_address.trim()).filter(Boolean))
+    );
+    await FinnSmsNative.setWatchedSenders(senders);
+  } catch (e) {
+    console.warn('Could not sync watched SMS senders:', e);
+  }
+}
+
+export async function checkBackgroundLocationPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  try {
+    const perm = await Location.getBackgroundPermissionsAsync();
+    return perm.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function requestBackgroundLocationPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  try {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== 'granted') {
+      const reqFg = await Location.requestForegroundPermissionsAsync();
+      if (reqFg.status !== 'granted') return false;
+    }
+    const bg = await Location.getBackgroundPermissionsAsync();
+    if (bg.status === 'granted') return true;
+    const reqBg = await Location.requestBackgroundPermissionsAsync();
+    return reqBg.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+const LOCATION_BODY_MATCH_WINDOW_MS = 5 * 60 * 1000;
+const LOCATION_TIME_MATCH_WINDOW_MS = 90 * 1000;
+const FOREGROUND_FRESH_SMS_WINDOW_MS = 90 * 1000;
+const FOREGROUND_LOC_MAX_AGE_MS = 2 * 60 * 1000;
+
+function normalizeSmsBodySnippet(body: string): string {
+  return body.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 120);
+}
+
+interface ResolvedSmsLocation {
+  latitude: number;
+  longitude: number;
+  locationName: string | null;
+}
+
+function findCapturedLocationForSms(
+  captured: NativeSmsCapturedLocation[],
+  sender: string,
+  body: string,
+  dateMs: number,
+  dateSentMs: number
+): ResolvedSmsLocation | null {
+  const normSender = sender.trim().toLowerCase();
+  const normBody = normalizeSmsBodySnippet(body);
+
+  let bestBodyMatch: NativeSmsCapturedLocation | null = null;
+  let bestBodyDiff = Infinity;
+  let bestTimeMatch: NativeSmsCapturedLocation | null = null;
+  let bestTimeDiff = Infinity;
+
+  for (const stamp of captured) {
+    if (stamp.sender.trim().toLowerCase() !== normSender) continue;
+    if (!Number.isFinite(stamp.latitude) || !Number.isFinite(stamp.longitude)) continue;
+
+    const minDiff = Math.min(
+      Math.abs(stamp.receivedAtMs - dateMs),
+      Math.abs(stamp.smsTimestampMs - dateMs),
+      dateSentMs > 0 ? Math.abs(stamp.smsTimestampMs - dateSentMs) : Infinity,
+      dateSentMs > 0 ? Math.abs(stamp.receivedAtMs - dateSentMs) : Infinity
+    );
+
+    if (
+      normBody.length > 0 &&
+      stamp.bodySnippet === normBody &&
+      minDiff <= LOCATION_BODY_MATCH_WINDOW_MS &&
+      minDiff < bestBodyDiff
+    ) {
+      bestBodyMatch = stamp;
+      bestBodyDiff = minDiff;
+    }
+
+    if (minDiff <= LOCATION_TIME_MATCH_WINDOW_MS && minDiff < bestTimeDiff) {
+      bestTimeMatch = stamp;
+      bestTimeDiff = minDiff;
+    }
+  }
+
+  const chosen = bestBodyMatch || bestTimeMatch;
+  if (chosen) {
+    return {
+      latitude: chosen.latitude,
+      longitude: chosen.longitude,
+      locationName: null,
+    };
+  }
+
+  // Fallback for foreground arrival only (never stamp current location onto historical SMS)
+  const nowMs = Date.now();
+  if (Math.abs(nowMs - dateMs) <= FOREGROUND_FRESH_SMS_WINDOW_MS) {
+    const snap = getLocationSnapshot();
+    if (
+      snap.latitude !== null &&
+      snap.longitude !== null &&
+      snap.updatedAt !== null &&
+      nowMs - snap.updatedAt <= FOREGROUND_LOC_MAX_AGE_MS
+    ) {
+      return {
+        latitude: snap.latitude,
+        longitude: snap.longitude,
+        locationName: snap.locationName,
+      };
+    }
+  }
+
+  return null;
+}
+
+function scheduleSuggestionReverseGeocode(
+  suggestionId: string,
+  latitude: number,
+  longitude: number
+): void {
+  Location.reverseGeocodeAsync({ latitude, longitude })
+    .then((places) => {
+      if (!places || places.length === 0) return;
+      const place = places[0];
+      const parts = [place.name, place.street, place.city]
+        .map((p) => (p || '').trim())
+        .filter(Boolean);
+      const unique = Array.from(new Set(parts));
+      const formatted = unique.length > 0 ? unique.slice(0, 2).join(', ') : null;
+      if (formatted) {
+        updateSmsSuggestionLocation(suggestionId, latitude, longitude, formatted);
+      }
+    })
+    .catch(() => {
+      // Offline or geocoder unavailable; coordinates remain saved
+    });
 }
 
 export async function fetchDeviceSmsThreads(maxScan = 3000): Promise<NativeSmsThread[]> {
@@ -184,6 +345,7 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
     listMatchableTransactionsForAccount(account.id);
   const claimedIds = new Set<string>(alreadyLinkedTxnIds);
   const possibleClaimedIds = new Set<string>();
+  const capturedLocations = await FinnSmsNative.getCapturedLocations().catch(() => []);
 
   let lastKnownBalance: number | null = null;
   let hasUnbalancedGap = false;
@@ -454,11 +616,30 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       possibleClaimedIds.add(mediumMatch.id);
     }
 
+    const smsLoc = findCapturedLocationForSms(
+      capturedLocations,
+      item.msg.address || binding.sender_address,
+      item.msg.body,
+      item.msg.dateMs,
+      item.msg.dateSentMs
+    );
+
     if (existingEntry) {
       db.runSync(
         'UPDATE sms_suggestions SET duplicate_of_txn_id = ?, updated_at = ? WHERE id = ?;',
         [mediumMatch ? mediumMatch.id : null, nowIso, existingEntry.id]
       );
+      if (existingEntry.latitude == null && smsLoc) {
+        updateSmsSuggestionLocation(
+          existingEntry.id,
+          smsLoc.latitude,
+          smsLoc.longitude,
+          smsLoc.locationName
+        );
+        if (!smsLoc.locationName) {
+          scheduleSuggestionReverseGeocode(existingEntry.id, smsLoc.latitude, smsLoc.longitude);
+        }
+      }
       continue;
     }
 
@@ -470,7 +651,7 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       item.parsed.kind
     );
 
-    upsertSmsSuggestion({
+    const newSuggestionId = upsertSmsSuggestion({
       smsId: item.msg.id,
       accountId: account.id,
       senderAddress: item.msg.address || binding.sender_address,
@@ -492,7 +673,13 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
       ruleId: item.parsed.ruleId,
       status: 'pending',
       duplicateOfTxnId: mediumMatch ? mediumMatch.id : null,
+      locationName: smsLoc?.locationName ?? null,
+      latitude: smsLoc?.latitude ?? null,
+      longitude: smsLoc?.longitude ?? null,
     });
+    if (smsLoc && !smsLoc.locationName) {
+      scheduleSuggestionReverseGeocode(newSuggestionId, smsLoc.latitude, smsLoc.longitude);
+    }
     inserted += 1;
   }
 
@@ -512,6 +699,7 @@ export async function syncBoundSmsThreads(targetAccountId?: string): Promise<num
 
   const run = async () => {
     try {
+      await syncWatchedSmsSenders();
       if (targetAccountId) {
         return await syncSingleAccountBinding(targetAccountId);
       }

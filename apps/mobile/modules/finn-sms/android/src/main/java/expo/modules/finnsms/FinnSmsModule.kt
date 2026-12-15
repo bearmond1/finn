@@ -165,5 +165,13 @@ class FinnSmsModule : Module() {
       // Return in chronological order (oldest -> newest) so balance deltas & reversal pairing work sequentially
       results.asReversed()
     }
+
+    AsyncFunction("setWatchedSenders") { senders: List<String> ->
+      SmsLocationStore.setWatchedSenders(context.applicationContext, senders)
+    }
+
+    AsyncFunction("getCapturedLocations") {
+      SmsLocationStore.getCapturedLocations(context.applicationContext)
+    }
   }
 }

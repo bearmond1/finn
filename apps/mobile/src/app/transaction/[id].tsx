@@ -16,8 +16,10 @@ import { CategoryTreeModal } from '@/components/category-tree-modal';
 import { DateTimePickerModal, DateTimeValue } from '@/components/date-time-picker-modal';
 import { AccountPickerModal, FieldEditModal } from '@/components/transaction-edit-modals';
 import {
+  advanceRecurringDate,
   deleteTransaction,
   filterCategoriesByType,
+  getCurrentDateString,
   getDefaultCategory,
   getTransaction,
   listAccounts,
@@ -179,6 +181,38 @@ export default function TransactionDetailScreen() {
         setActiveField(null);
       }
     }
+  };
+
+  const handleCreateRecurring = () => {
+    if (!txn) return;
+    const today = getCurrentDateString();
+    let nextDate = txn.date || today;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      let guard = 0;
+      while (nextDate <= today && guard < 120) {
+        nextDate = advanceRecurringDate(nextDate, txn.date, 'monthly', 1);
+        guard += 1;
+      }
+    } else {
+      nextDate = today;
+    }
+
+    router.push({
+      pathname: '/recurring',
+      params: {
+        prefillOpen: '1',
+        prefillNonce: String(Date.now()),
+        prefillType: txn.type,
+        prefillAmount: String(txn.amount),
+        prefillAccountId: txn.account_id,
+        prefillToAccountId: txn.to_account_id || '',
+        prefillCategoryId: txn.category_id || '',
+        prefillPayee: txn.payee || '',
+        prefillNote: txn.note || '',
+        prefillStartDate: nextDate,
+        prefillTime: txn.time || '',
+      },
+    } as any);
   };
 
   const handleDelete = () => {
@@ -436,6 +470,11 @@ export default function TransactionDetailScreen() {
               <Text style={styles.monoValue}>{txn.id.slice(0, 8)}…</Text>
             </View>
           </View>
+
+          {/* Create Recurring Payment Action */}
+          <TouchableOpacity style={styles.recurringBtn} onPress={handleCreateRecurring}>
+            <Text style={styles.recurringBtnText}>↻ Create Recurring Payment</Text>
+          </TouchableOpacity>
 
           {/* Delete Action */}
           <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
@@ -698,6 +737,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#ADB5BD',
     marginTop: 6,
+  },
+  recurringBtn: {
+    backgroundColor: '#E7F1FF',
+    borderWidth: 1,
+    borderColor: '#B6D4FE',
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  recurringBtnText: {
+    color: '#007AFF',
+    fontWeight: '700',
+    fontSize: 15,
   },
   deleteBtn: {
     backgroundColor: '#FFEBEE',

@@ -33,6 +33,11 @@ import {
 } from '@/services/exchange-rates';
 import { recomputeLocationGuess, useLocationSnapshot } from '@/services/location';
 import {
+  checkBackgroundLocationPermission,
+  isAndroidSmsSupported,
+  requestBackgroundLocationPermission,
+} from '@/services/sms-sync';
+import {
   getSyncMeta,
   loginUser,
   logoutUser,
@@ -55,6 +60,7 @@ export default function SettingsScreen() {
   const [baseCurrency, setBaseCurrencyState] = useState('USD');
   const [isCustomBase, setIsCustomBase] = useState(false);
   const [locationGuessOn, setLocationGuessOn] = useState(true);
+  const [bgLocationGranted, setBgLocationGranted] = useState(false);
   const [existingCurrencies, setExistingCurrencies] = useState<string[]>([]);
   const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
@@ -77,6 +83,9 @@ export default function SettingsScreen() {
     setBaseCurrencyState(currentBase);
     setIsCustomBase(Boolean(getSavedBaseCurrency()));
     setLocationGuessOn(isLocationGuessEnabled());
+    if (isAndroidSmsSupported()) {
+      checkBackgroundLocationPermission().then(setBgLocationGranted);
+    }
 
     const cached = getCachedOrFallbackRates(currentBase);
     setFxUpdatedAt(cached.updatedAt);
@@ -102,6 +111,17 @@ export default function SettingsScreen() {
     setLocationGuessEnabled(nextVal);
     setLocationGuessOn(nextVal);
     recomputeLocationGuess();
+  };
+
+  const handleEnableBgLocation = async () => {
+    const granted = await requestBackgroundLocationPermission();
+    setBgLocationGranted(granted);
+    if (!granted) {
+      Alert.alert(
+        'Background Location Needed',
+        'To lock GPS coordinates at the moment a bank SMS arrives while Finn is closed, set Location permission to "Allow all the time" in Android Settings.'
+      );
+    }
   };
 
   const handleRefreshFx = async () => {
@@ -275,6 +295,28 @@ export default function SettingsScreen() {
                 thumbColor="#FFFFFF"
               />
             </View>
+
+            {isAndroidSmsSupported() && (
+              <View style={styles.bgLocRow}>
+                <View style={styles.toggleTextCol}>
+                  <Text style={styles.bgLocTitle}>SMS Arrival Location (Background)</Text>
+                  <Text style={styles.toggleSubtitle}>
+                    {bgLocationGranted
+                      ? 'Active — locks GPS location when a bound bank SMS arrives, even when Finn is closed.'
+                      : 'Allow background location to lock GPS at the exact time a bank SMS arrives.'}
+                  </Text>
+                </View>
+                {bgLocationGranted ? (
+                  <View style={styles.bgLocBadge}>
+                    <Text style={styles.bgLocBadgeText}>✓ Always</Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity style={styles.bgLocBtn} onPress={handleEnableBgLocation}>
+                    <Text style={styles.bgLocBtnText}>Enable</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
           </View>
 
           {/* Sync Status Card */}
@@ -555,6 +597,43 @@ const styles = StyleSheet.create({
   fxRefreshText: {
     fontSize: 12,
     fontWeight: '600',
+    color: '#007AFF',
+  },
+  bgLocRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F3F5',
+  },
+  bgLocTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#212529',
+  },
+  bgLocBadge: {
+    backgroundColor: '#E8F5E9',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  bgLocBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  bgLocBtn: {
+    backgroundColor: '#E7F1FF',
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  bgLocBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
     color: '#007AFF',
   },
   toggleRow: {

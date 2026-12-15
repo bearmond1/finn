@@ -48,7 +48,7 @@ import {
   TransactionType,
 } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
-import { formatMoney } from '@/utils/format';
+import { formatMoney, isPrefilledZero } from '@/utils/format';
 
 const FREQUENCIES: Array<{ key: RecurringFrequency; label: string }> = [
   { key: 'daily', label: 'Daily' },
@@ -66,6 +66,8 @@ type PickerIntent =
 
 export default function RecurringTransactionsScreen() {
   const params = useLocalSearchParams<{
+    prefillOpen?: string;
+    prefillNonce?: string;
     prefillType?: string;
     prefillAmount?: string;
     prefillAccountId?: string;
@@ -73,8 +75,10 @@ export default function RecurringTransactionsScreen() {
     prefillCategoryId?: string;
     prefillPayee?: string;
     prefillNote?: string;
+    prefillStartDate?: string;
+    prefillTime?: string;
   }>();
-  const prefillHandledRef = useRef(false);
+  const lastPrefillKeyRef = useRef<string | null>(null);
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 40 : 0);
 
   const [rules, setRules] = useState<RecurringTransaction[]>([]);
@@ -145,6 +149,8 @@ export default function RecurringTransactionsScreen() {
       categoryId?: string;
       payee?: string;
       note?: string;
+      startDate?: string;
+      scheduledTime?: string;
     }) => {
       const accs = accounts.length > 0 ? accounts : listAccounts(false);
       const cats = categories.length > 0 ? categories : listCategories(false);
@@ -182,6 +188,15 @@ export default function RecurringTransactionsScreen() {
             validCats[0] ||
             null;
 
+      const initStartDate =
+        prefill?.startDate && /^\d{4}-\d{2}-\d{2}$/.test(prefill.startDate)
+          ? prefill.startDate
+          : getCurrentDateString();
+      const initTime =
+        prefill?.scheduledTime && /^\d{2}:\d{2}/.test(prefill.scheduledTime)
+          ? `${prefill.scheduledTime.slice(0, 5)}:00`
+          : '09:00:00';
+
       setEditingRule(null);
       setType(initType);
       setAmountStr(prefill?.amountStr || '');
@@ -191,9 +206,9 @@ export default function RecurringTransactionsScreen() {
       setTopCategories(listTopUsedCategories(initType, 8));
       setFrequency('monthly');
       setIntervalStr('1');
-      setStartDate(getCurrentDateString());
+      setStartDate(initStartDate);
       setHasSpecificTime(false);
-      setScheduledTime('09:00:00');
+      setScheduledTime(initTime);
       setAutoSubmit(false);
       setPayee(prefill?.payee || '');
       setNote(prefill?.note || '');
@@ -202,23 +217,26 @@ export default function RecurringTransactionsScreen() {
     [accounts, categories]
   );
 
-  // Auto-open creation sheet if navigated from Add Transaction with prefill params
+  // Auto-open creation sheet if navigated from Transaction Details or Add Transaction with prefill params
   useEffect(() => {
-    if (prefillHandledRef.current) return;
-    if (params.prefillAmount || params.prefillPayee || params.prefillType) {
-      prefillHandledRef.current = true;
-      if (params.prefillAmount) {
-        openCreateModal({
-          type: params.prefillType as TransactionType | undefined,
-          amountStr: params.prefillAmount,
-          accountId: params.prefillAccountId,
-          toAccountId: params.prefillToAccountId,
-          categoryId: params.prefillCategoryId,
-          payee: params.prefillPayee,
-          note: params.prefillNote,
-        });
-      }
-    }
+    const shouldOpen = Boolean(params.prefillOpen === '1' || params.prefillAmount);
+    if (!shouldOpen) return;
+    const key =
+      params.prefillNonce ||
+      `${params.prefillType || ''}|${params.prefillAmount || ''}|${params.prefillAccountId || ''}|${params.prefillPayee || ''}`;
+    if (lastPrefillKeyRef.current === key) return;
+    lastPrefillKeyRef.current = key;
+    openCreateModal({
+      type: params.prefillType as TransactionType | undefined,
+      amountStr: params.prefillAmount,
+      accountId: params.prefillAccountId,
+      toAccountId: params.prefillToAccountId,
+      categoryId: params.prefillCategoryId,
+      payee: params.prefillPayee,
+      note: params.prefillNote,
+      startDate: params.prefillStartDate,
+      scheduledTime: params.prefillTime,
+    });
   }, [openCreateModal, params]);
 
   const openEditModal = (rule: RecurringTransaction) => {
@@ -725,6 +743,11 @@ export default function RecurringTransactionsScreen() {
             placeholderTextColor="#ADB5BD"
             value={amountStr}
             onChangeText={setAmountStr}
+            onFocus={() => {
+              if (isPrefilledZero(amountStr)) {
+                setAmountStr('');
+              }
+            }}
           />
 
           {/* Account */}
@@ -859,6 +882,11 @@ export default function RecurringTransactionsScreen() {
                 keyboardType="number-pad"
                 value={intervalStr}
                 onChangeText={(txt) => setIntervalStr(txt.replace(/\D/g, '').slice(0, 3))}
+                onFocus={() => {
+                  if (isPrefilledZero(intervalStr)) {
+                    setIntervalStr('');
+                  }
+                }}
                 placeholder="1"
                 placeholderTextColor="#ADB5BD"
               />

@@ -178,6 +178,9 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
       status              TEXT NOT NULL DEFAULT 'pending',
       transaction_id      TEXT,
       duplicate_of_txn_id TEXT,
+      location_name       TEXT,
+      latitude            REAL,
+      longitude           REAL,
       created_at          TEXT NOT NULL,
       updated_at          TEXT NOT NULL,
       UNIQUE(account_id, sms_id),
@@ -188,6 +191,15 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
   const smsCols = db.getAllSync<{ name: string }>('PRAGMA table_info(sms_suggestions);');
   if (!smsCols.some((c) => c.name === 'duplicate_of_txn_id')) {
     db.execSync('ALTER TABLE sms_suggestions ADD COLUMN duplicate_of_txn_id TEXT;');
+  }
+  if (!smsCols.some((c) => c.name === 'location_name')) {
+    db.execSync('ALTER TABLE sms_suggestions ADD COLUMN location_name TEXT;');
+  }
+  if (!smsCols.some((c) => c.name === 'latitude')) {
+    db.execSync('ALTER TABLE sms_suggestions ADD COLUMN latitude REAL;');
+  }
+  if (!smsCols.some((c) => c.name === 'longitude')) {
+    db.execSync('ALTER TABLE sms_suggestions ADD COLUMN longitude REAL;');
   }
 
   // Sync metadata table

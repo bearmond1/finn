@@ -140,6 +140,9 @@ export interface SmsSuggestion {
   status: SmsSuggestionStatus;
   transaction_id?: string | null;
   duplicate_of_txn_id?: string | null;
+  location_name?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   created_at: string;
   updated_at: string;
   // Joins
@@ -160,7 +163,8 @@ export interface AccountBalanceWarning {
   currency: string;
   app_balance: number;
   sms_balance: number;
-  diff: number; // sms_balance - app_balance
+  diff: number; // unexplained residual (sms_balance - (app_balance + accounted_pending_delta))
+  pending_delta?: number; // net delta of pending SMS suggestions accounted for
   sms_date_ms: number;
   sender_address: string;
 }

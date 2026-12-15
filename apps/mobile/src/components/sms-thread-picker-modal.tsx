@@ -22,6 +22,7 @@ import {
   fetchDeviceSmsThreads,
   isAndroidSmsSupported,
   syncBoundSmsThreads,
+  syncWatchedSmsSenders,
 } from '@/services/sms-sync';
 import { formatMoney } from '@/utils/format';
 import { NativeSmsThread } from '../../modules/finn-sms';
@@ -201,6 +202,7 @@ export function SmsThreadPickerModal({
         senderAddress: t.address,
         minDateMs,
       });
+      await syncWatchedSmsSenders();
       await syncBoundSmsThreads(account.id);
       onBound();
       onClose();

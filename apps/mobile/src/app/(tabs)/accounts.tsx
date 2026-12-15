@@ -21,7 +21,7 @@ import { createAccount, listAccounts, listSmsBindings } from '@/db/repo';
 import { Account, AccountSmsBinding, AccountType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { useLocationSnapshot } from '@/services/location';
-import { formatMoney } from '@/utils/format';
+import { formatMoney, isPrefilledZero } from '@/utils/format';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
   { type: 'checking', label: 'Checking', icon: '💳' },
@@ -95,7 +95,8 @@ export default function AccountsScreen() {
       Alert.alert('Validation Error', 'Choose a valid currency.');
       return;
     }
-    const initialBal = parseFloat(initialBalanceStr.replace(',', '.'));
+    const trimmedBal = initialBalanceStr.trim();
+    const initialBal = trimmedBal === '' ? 0 : parseFloat(trimmedBal.replace(',', '.'));
     if (!Number.isFinite(initialBal)) {
       Alert.alert('Validation Error', 'Invalid initial balance.');
       return;
@@ -269,6 +270,11 @@ export default function AccountsScreen() {
                     placeholderTextColor="#ADB5BD"
                     value={initialBalanceStr}
                     onChangeText={setInitialBalanceStr}
+                    onFocus={() => {
+                      if (isPrefilledZero(initialBalanceStr)) {
+                        setInitialBalanceStr('');
+                      }
+                    }}
                     keyboardType="decimal-pad"
                   />
                 </View>

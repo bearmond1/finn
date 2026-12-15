@@ -33,8 +33,8 @@ import {
   Transaction,
 } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
-import { syncBoundSmsThreads } from '@/services/sms-sync';
-import { formatMoney } from '@/utils/format';
+import { syncBoundSmsThreads, syncWatchedSmsSenders } from '@/services/sms-sync';
+import { formatMoney, isPrefilledZero } from '@/utils/format';
 
 const ACCOUNT_TYPES: { type: AccountType; label: string; icon: string }[] = [
   { type: 'checking', label: 'Checking', icon: '💳' },
@@ -98,7 +98,9 @@ export default function AccountDetailScreen() {
       Alert.alert('Validation Error', 'Account name is required.');
       return;
     }
-    const parsedInitial = parseFloat(initialBalanceStr.replace(',', '.'));
+    const trimmedInitial = initialBalanceStr.trim();
+    const parsedInitial =
+      trimmedInitial === '' ? 0 : parseFloat(trimmedInitial.replace(',', '.'));
     if (!Number.isFinite(parsedInitial)) {
       Alert.alert('Validation Error', 'Initial balance must be a valid number.');
       return;
@@ -273,6 +275,7 @@ export default function AccountDetailScreen() {
                               style: 'destructive',
                               onPress: () => {
                                 unbindAccountSmsThread(account.id);
+                                syncWatchedSmsSenders();
                                 loadAccount();
                               },
                             },
@@ -292,6 +295,9 @@ export default function AccountDetailScreen() {
                     {formatMoney(balanceWarning.sms_balance)}) differs from app balance by{' '}
                     {balanceWarning.diff > 0 ? '+' : ''}
                     {formatMoney(balanceWarning.diff)} {balanceWarning.currency}
+                    {balanceWarning.pending_delta && Math.abs(balanceWarning.pending_delta) >= 0.01
+                      ? ' (after pending SMS)'
+                      : ''}
                   </Text>
                   <View style={styles.warningActions}>
                     <TouchableOpacity
@@ -414,6 +420,11 @@ export default function AccountDetailScreen() {
             style={styles.input}
             value={initialBalanceStr}
             onChangeText={setInitialBalanceStr}
+            onFocus={() => {
+              if (isPrefilledZero(initialBalanceStr)) {
+                setInitialBalanceStr('');
+              }
+            }}
             keyboardType="decimal-pad"
             placeholder="0.00"
             placeholderTextColor="#ADB5BD"

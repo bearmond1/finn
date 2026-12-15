@@ -19,6 +19,16 @@ export interface NativeSmsMessage {
   dateSentMs: number;
 }
 
+export interface NativeSmsCapturedLocation {
+  sender: string;
+  receivedAtMs: number;
+  smsTimestampMs: number;
+  bodySnippet: string;
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+}
+
 interface FinnSmsNativeModule {
   listThreads(maxScan: number): Promise<NativeSmsThread[]>;
   listMessages(
@@ -27,6 +37,8 @@ interface FinnSmsNativeModule {
     sinceDateMs: number,
     limit: number
   ): Promise<NativeSmsMessage[]>;
+  setWatchedSenders(senders: string[]): Promise<void>;
+  getCapturedLocations(): Promise<NativeSmsCapturedLocation[]>;
 }
 
 export const FinnSmsNative = requireOptionalNativeModule<FinnSmsNativeModule>('FinnSms');

@@ -123,9 +123,80 @@ export function dismissAccountBalanceWarning(accountId: string): void {
   );
 }
 
+interface PendingSmsDeltaItem {
+  signedDelta: number;
+  smsDateMs: number;
+  isPossibleDup: boolean;
+}
+
+function round2(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+function subsetMatchesTargetCents(deltasCents: number[], targetCents: number): boolean {
+  const reachable = new Set<number>([0]);
+  for (const d of deltasCents) {
+    if (d === 0) continue;
+    const next: number[] = [];
+    for (const prev of reachable) {
+      const s = prev + d;
+      if (Math.abs(s - targetCents) <= 2) return true;
+      if (reachable.size + next.length < 4096) {
+        next.push(s);
+      }
+    }
+    for (const s of next) {
+      reachable.add(s);
+    }
+  }
+  return false;
+}
+
+function isDiffExplainedByPending(
+  rawDiff: number,
+  pending: PendingSmsDeltaItem[],
+  smsDateMs: number
+): boolean {
+  if (pending.length === 0) return false;
+  const tol = 0.015;
+
+  const sumOf = (items: PendingSmsDeltaItem[]) =>
+    round2(items.reduce((acc, item) => acc + item.signedDelta, 0));
+
+  const upTo = smsDateMs > 0 ? pending.filter((p) => p.smsDateMs <= smsDateMs) : pending;
+  const nonDup = pending.filter((p) => !p.isPossibleDup);
+  const upToNonDup = upTo.filter((p) => !p.isPossibleDup);
+
+  // 1. Total sums (all pending, non-dup pending, and up-to-balance-timestamp subsets)
+  for (const candidateSum of [sumOf(upTo), sumOf(upToNonDup), sumOf(pending), sumOf(nonDup)]) {
+    if (Math.abs(candidateSum - rawDiff) < tol) {
+      return true;
+    }
+  }
+
+  // 2. Any single pending suggestion explains the difference
+  for (const p of pending) {
+    if (Math.abs(p.signedDelta - rawDiff) < tol) {
+      return true;
+    }
+  }
+
+  // 3. Any subset of pending suggestions (up to 16 items) explains the difference
+  if (pending.length >= 2 && pending.length <= 16) {
+    const targetCents = Math.round(rawDiff * 100);
+    const allCents = pending.map((p) => Math.round(p.signedDelta * 100));
+    if (subsetMatchesTargetCents(allCents, targetCents)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function listAccountBalanceWarnings(accountId?: string): AccountBalanceWarning[] {
   const bindings = listSmsBindings();
   if (bindings.length === 0) return [];
+  const db = getDatabase();
   const activeAccounts = listAccounts(false);
   const accMap = new Map(activeAccounts.map((a) => [a.id, a]));
 
@@ -148,22 +219,76 @@ export function listAccountBalanceWarnings(accountId?: string): AccountBalanceWa
       continue;
     }
 
-    const appBal = Math.round((acc.balance ?? 0) * 100) / 100;
-    const smsBal = Math.round(Number(b.last_sms_balance) * 100) / 100;
-    const diff = Math.round((smsBal - appBal) * 100) / 100;
-    if (Math.abs(diff) >= 0.01) {
-      warnings.push({
-        account_id: acc.id,
-        account_name: acc.name,
-        account_icon: acc.icon || '💳',
-        currency: acc.currency,
-        app_balance: appBal,
-        sms_balance: smsBal,
-        diff,
-        sms_date_ms: Number(b.last_sms_balance_date_ms || 0),
-        sender_address: b.sender_address,
-      });
+    const appBal = round2(acc.balance ?? 0);
+    const smsBal = round2(Number(b.last_sms_balance));
+    const rawDiff = round2(smsBal - appBal);
+    if (Math.abs(rawDiff) < 0.015) {
+      continue;
     }
+
+    const smsDateMs = Number(b.last_sms_balance_date_ms || 0);
+    const pendingRows = db.getAllSync<{
+      type: string;
+      amount: number;
+      sms_date_ms: number;
+      is_possible_dup: number;
+    }>(
+      `SELECT
+         s.type,
+         s.amount,
+         s.sms_date_ms,
+         CASE WHEN s.duplicate_of_txn_id IS NOT NULL AND dt.id IS NOT NULL THEN 1 ELSE 0 END AS is_possible_dup
+       FROM sms_suggestions s
+       LEFT JOIN transactions dt ON s.duplicate_of_txn_id = dt.id AND dt.is_deleted = 0
+       WHERE s.account_id = ? AND s.status = 'pending';`,
+      [acc.id]
+    );
+
+    const pendingItems: PendingSmsDeltaItem[] = pendingRows.map((r) => ({
+      signedDelta: r.type === 'income' ? Number(r.amount) : -Number(r.amount),
+      smsDateMs: Number(r.sms_date_ms || 0),
+      isPossibleDup: Boolean(r.is_possible_dup),
+    }));
+
+    // Don't suggest balance adjustment if pending SMS suggestion(s) already explain the difference
+    if (isDiffExplainedByPending(rawDiff, pendingItems, smsDateMs)) {
+      continue;
+    }
+
+    // If non-duplicate pending suggestions partially move appBal toward smsBal, report only the residual
+    const relevantPending = (
+      smsDateMs > 0 ? pendingItems.filter((p) => p.smsDateMs <= smsDateMs) : pendingItems
+    ).filter((p) => !p.isPossibleDup);
+    const primaryPendingDelta = round2(
+      relevantPending.reduce((sum, p) => sum + p.signedDelta, 0)
+    );
+
+    let effectiveDiff = rawDiff;
+    let accountedPendingDelta = 0;
+    if (
+      Math.abs(primaryPendingDelta) >= 0.01 &&
+      primaryPendingDelta * rawDiff > 0 &&
+      Math.abs(primaryPendingDelta) < Math.abs(rawDiff)
+    ) {
+      effectiveDiff = round2(rawDiff - primaryPendingDelta);
+      accountedPendingDelta = primaryPendingDelta;
+      if (Math.abs(effectiveDiff) < 0.015) {
+        continue;
+      }
+    }
+
+    warnings.push({
+      account_id: acc.id,
+      account_name: acc.name,
+      account_icon: acc.icon || '💳',
+      currency: acc.currency,
+      app_balance: appBal,
+      sms_balance: smsBal,
+      diff: effectiveDiff,
+      pending_delta: accountedPendingDelta,
+      sms_date_ms: smsDateMs,
+      sender_address: b.sender_address,
+    });
   }
   return warnings;
 }
@@ -174,12 +299,16 @@ export function applyOneTapBalanceAdjustment(accountId: string): Transaction | n
   if (!w || Math.abs(w.diff) < 0.01) return null;
 
   const isPositive = w.diff > 0;
+  const pendingNote =
+    w.pending_delta && Math.abs(w.pending_delta) >= 0.01
+      ? ` (after pending SMS ${w.pending_delta > 0 ? '+' : ''}${w.pending_delta.toFixed(2)} ${w.currency})`
+      : '';
   return createTransaction({
     accountId: w.account_id,
     type: isPositive ? 'income' : 'expense',
     amount: Math.abs(w.diff),
     payee: 'Balance Adjustment (SMS)',
-    note: `Reconciled app balance (${w.app_balance.toFixed(2)} ${w.currency}) to ${w.sender_address} SMS balance (${w.sms_balance.toFixed(2)} ${w.currency})`,
+    note: `Reconciled app balance (${w.app_balance.toFixed(2)} ${w.currency}) to ${w.sender_address} SMS balance (${w.sms_balance.toFixed(2)} ${w.currency})${pendingNote}`,
   });
 }
 
@@ -323,6 +452,9 @@ export function listPendingSmsSuggestions(accountId?: string): SmsSuggestion[] {
     sms_date_ms: Number(r.sms_date_ms),
     original_amount: r.original_amount != null ? Number(r.original_amount) : null,
     remaining_balance: r.remaining_balance != null ? Number(r.remaining_balance) : null,
+    location_name: r.location_name ? String(r.location_name) : null,
+    latitude: r.latitude != null ? Number(r.latitude) : null,
+    longitude: r.longitude != null ? Number(r.longitude) : null,
     duplicate_of_txn_id:
       r.duplicate_of_txn_id && r.duplicate_txn_amount != null
         ? String(r.duplicate_of_txn_id)
@@ -334,21 +466,41 @@ export function listPendingSmsSuggestions(accountId?: string): SmsSuggestion[] {
 
 export function getAccountSmsStatusMap(
   accountId: string
-): Map<string, { id: string; status: SmsSuggestionStatus; transaction_id: string | null }> {
+): Map<
+  string,
+  {
+    id: string;
+    status: SmsSuggestionStatus;
+    transaction_id: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    location_name: string | null;
+  }
+> {
   const db = getDatabase();
   const rows = db.getAllSync<any>(
-    'SELECT id, sms_id, status, transaction_id FROM sms_suggestions WHERE account_id = ?;',
+    'SELECT id, sms_id, status, transaction_id, latitude, longitude, location_name FROM sms_suggestions WHERE account_id = ?;',
     [accountId]
   );
   const map = new Map<
     string,
-    { id: string; status: SmsSuggestionStatus; transaction_id: string | null }
+    {
+      id: string;
+      status: SmsSuggestionStatus;
+      transaction_id: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      location_name: string | null;
+    }
   >();
   for (const r of rows) {
     map.set(String(r.sms_id), {
       id: String(r.id),
       status: r.status as SmsSuggestionStatus,
       transaction_id: r.transaction_id ? String(r.transaction_id) : null,
+      latitude: r.latitude != null ? Number(r.latitude) : null,
+      longitude: r.longitude != null ? Number(r.longitude) : null,
+      location_name: r.location_name ? String(r.location_name) : null,
     });
   }
   return map;
@@ -487,7 +639,10 @@ export function upsertSmsSuggestion(data: {
   status?: SmsSuggestionStatus;
   transactionId?: string | null;
   duplicateOfTxnId?: string | null;
-}): void {
+  locationName?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}): string {
   const db = getDatabase();
   const now = new Date().toISOString();
   const id = generateUUID();
@@ -498,8 +653,9 @@ export function upsertSmsSuggestion(data: {
       id, sms_id, account_id, sender_address, sms_date_ms, date, time,
       type, amount, currency, original_amount, original_currency,
       merchant, merchant_raw, category_id, remaining_balance, balance_currency,
-      note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id,
+      location_name, latitude, longitude, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       id,
       data.smsId,
@@ -524,9 +680,26 @@ export function upsertSmsSuggestion(data: {
       status,
       data.transactionId ?? null,
       data.duplicateOfTxnId ?? null,
+      data.locationName ?? null,
+      data.latitude ?? null,
+      data.longitude ?? null,
       now,
       now,
     ]
+  );
+  return id;
+}
+
+export function updateSmsSuggestionLocation(
+  id: string,
+  latitude: number | null,
+  longitude: number | null,
+  locationName?: string | null
+): void {
+  const db = getDatabase();
+  db.runSync(
+    'UPDATE sms_suggestions SET latitude = ?, longitude = ?, location_name = COALESCE(?, location_name), updated_at = ? WHERE id = ?;',
+    [latitude, longitude, locationName ?? null, new Date().toISOString(), id]
   );
 }
 
@@ -615,6 +788,9 @@ export function acceptSmsSuggestion(id: string): Transaction {
     payee: row.merchant || null,
     note: row.note || null,
     tags: ['sms'],
+    locationName: row.location_name || null,
+    latitude: row.latitude != null ? Number(row.latitude) : null,
+    longitude: row.longitude != null ? Number(row.longitude) : null,
   });
 
   db.runSync(

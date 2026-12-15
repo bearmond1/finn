@@ -13,6 +13,7 @@ import {
   getSystemTimezoneString,
   normalizeTimeString,
 } from '@/db/repo';
+import { isPrefilledZero } from '@/utils/format';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
 
@@ -321,6 +322,11 @@ export function DateTimePickerModal({
                   keyboardType="number-pad"
                   maxLength={2}
                   value={hourStr}
+                  onFocus={() => {
+                    if (isPrefilledZero(hourStr)) {
+                      setHourStr('');
+                    }
+                  }}
                   onChangeText={(txt) => {
                     setHourStr(txt.replace(/\D/g, '').slice(0, 2));
                     setSecond(0);
@@ -345,6 +351,11 @@ export function DateTimePickerModal({
                   keyboardType="number-pad"
                   maxLength={2}
                   value={minuteStr}
+                  onFocus={() => {
+                    if (isPrefilledZero(minuteStr)) {
+                      setMinuteStr('');
+                    }
+                  }}
                   onChangeText={(txt) => {
                     setMinuteStr(txt.replace(/\D/g, '').slice(0, 2));
                     setSecond(0);

@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 
 import { Account } from '@/db/types';
-import { formatMoney } from '@/utils/format';
+import { formatMoney, isPrefilledZero } from '@/utils/format';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
 
@@ -115,11 +115,16 @@ export function FieldEditModal({
 }: FieldEditModalProps) {
   const [value, setValue] = useState(initialValue);
 
+  const isNumericKeyboard =
+    keyboardType === 'decimal-pad' ||
+    keyboardType === 'number-pad' ||
+    keyboardType === 'numeric';
+
   useEffect(() => {
     if (visible) {
-      setValue(initialValue);
+      setValue(isNumericKeyboard && isPrefilledZero(initialValue) ? '' : initialValue);
     }
-  }, [visible, initialValue]);
+  }, [visible, initialValue, isNumericKeyboard]);
 
   const handleConfirm = () => {
     onSave(value);
@@ -143,6 +148,11 @@ export function FieldEditModal({
             style={[styles.input, multiline && styles.multilineInput]}
             value={value}
             onChangeText={setValue}
+            onFocus={() => {
+              if (isNumericKeyboard && isPrefilledZero(value)) {
+                setValue('');
+              }
+            }}
             placeholder={placeholder}
             placeholderTextColor="#ADB5BD"
             keyboardType={keyboardType}

@@ -37,6 +37,7 @@ import {
 } from '@/db/repo';
 import { Account, Category, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { isPrefilledZero } from '@/utils/format';
 import {
   getLocationSnapshot,
   NEARBY_RADIUS_METERS,
@@ -902,6 +903,11 @@ export default function AddTransactionScreen() {
                     placeholderTextColor="#CED4DA"
                     value={amountStr}
                     onChangeText={setAmountStr}
+                    onFocus={() => {
+                      if (isPrefilledZero(amountStr)) {
+                        setAmountStr('');
+                      }
+                    }}
                     autoFocus
                   />
                 </View>

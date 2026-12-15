@@ -6,6 +6,7 @@ import { AppState, useColorScheme } from 'react-native';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { processAutoSubmitRecurring } from '@/db/repo';
 import { initLocationLifecycle } from '@/services/location';
+import { syncWatchedSmsSenders } from '@/services/sms-sync';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -14,6 +15,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     const cleanupLocation = initLocationLifecycle();
+    syncWatchedSmsSenders();
     try {
       processAutoSubmitRecurring();
     } catch (e) {
