@@ -1,4 +1,4 @@
-import React, { ComponentRef, useMemo, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   PanResponder,
@@ -102,19 +102,37 @@ export function CurrencyPickerModal({
     return { rows: out, letterToIndex: letterMap, letters: letterList };
   }, [search, suggested]);
 
-  const jumpToLetter = (letter: string) => {
-    const idx = letterToIndex[letter];
-    if (idx === undefined) return;
-    setActiveLetter(letter);
-    flatListRef.current?.scrollToIndex({ index: idx, animated: false, viewPosition: 0 });
-  };
+  const jumpToLetter = useCallback(
+    (letter: string) => {
+      const idx = letterToIndex[letter];
+      if (idx === undefined) return;
+      setActiveLetter(letter);
+      flatListRef.current?.scrollToIndex({ index: idx, animated: false, viewPosition: 0 });
+    },
+    [flatListRef, letterToIndex]
+  );
 
   const lettersRef = useRef(letters);
-  lettersRef.current = letters;
   const jumpToLetterRef = useRef(jumpToLetter);
-  jumpToLetterRef.current = jumpToLetter;
+  const activeLetterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const railPanResponder = useRef(
+  useEffect(() => {
+    lettersRef.current = letters;
+    jumpToLetterRef.current = jumpToLetter;
+  }, [letters, jumpToLetter]);
+
+  useEffect(() => {
+    return () => {
+      if (activeLetterTimerRef.current) clearTimeout(activeLetterTimerRef.current);
+    };
+  }, []);
+
+  const scheduleClearActiveLetter = useCallback(() => {
+    if (activeLetterTimerRef.current) clearTimeout(activeLetterTimerRef.current);
+    activeLetterTimerRef.current = setTimeout(() => setActiveLetter(null), 500);
+  }, []);
+
+  const [railPanResponder] = useState(() =>
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
@@ -135,13 +153,15 @@ export function CurrencyPickerModal({
         jumpToLetterRef.current(list[idx]);
       },
       onPanResponderRelease: () => {
-        setTimeout(() => setActiveLetter(null), 500);
+        if (activeLetterTimerRef.current) clearTimeout(activeLetterTimerRef.current);
+        activeLetterTimerRef.current = setTimeout(() => setActiveLetter(null), 500);
       },
       onPanResponderTerminate: () => {
+        if (activeLetterTimerRef.current) clearTimeout(activeLetterTimerRef.current);
         setActiveLetter(null);
       },
     })
-  ).current;
+  );
 
   const handleChoose = (code: string) => {
     setSearch('');
@@ -153,7 +173,7 @@ export function CurrencyPickerModal({
   const railRef = useRef<ComponentRef<typeof View>>(null);
 
   return (
-    <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.86}>
+    <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.86} fillHeight>
       <View style={styles.header}>
         <Text style={styles.title}>{title}</Text>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -219,11 +239,11 @@ export function CurrencyPickerModal({
                       ]}>
                       {item.currency.code}
                     </Text>
-                    {item.reason && (
+                    {item.reason ? (
                       <View style={styles.reasonBadge}>
                         <Text style={styles.reasonText}>{item.reason}</Text>
                       </View>
-                    )}
+                    ) : null}
                   </View>
                   <Text style={styles.nameText} numberOfLines={1}>
                     {item.currency.name}
@@ -256,7 +276,7 @@ export function CurrencyPickerModal({
                 style={styles.alphaCell}
                 onPress={() => {
                   jumpToLetter(letter);
-                  setTimeout(() => setActiveLetter(null), 500);
+                  scheduleClearActiveLetter();
                 }}>
                 <Text
                   style={[
@@ -270,11 +290,11 @@ export function CurrencyPickerModal({
           </View>
         )}
 
-        {activeLetter && (
+        {activeLetter ? (
           <View style={styles.letterOverlay} pointerEvents="none">
             <Text style={styles.letterOverlayText}>{activeLetter}</Text>
           </View>
-        )}
+        ) : null}
       </View>
     </KeyboardSheetModal>
   );
@@ -313,8 +333,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   listArea: {
+    flex: 1,
     flexDirection: 'row',
-    height: 430,
     position: 'relative',
   },
   flatList: {

@@ -54,13 +54,13 @@ export function TabButton({
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
-        {icon && (
+        {icon != null ? (
           <Image
             source={icon}
             style={styles.tabIcon}
             tintColor={isFocused ? colors.text : colors.textSecondary}
           />
-        )}
+        ) : null}
         <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
           {children}
         </ThemedText>
@@ -70,9 +70,6 @@ export function TabButton({
 }
 
 export function CustomTabList(props: TabListProps) {
-  const scheme = useColorScheme();
-  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
-
   return (
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>

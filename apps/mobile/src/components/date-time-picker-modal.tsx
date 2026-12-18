@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -97,9 +97,15 @@ export function DateTimePickerModal({
   const [minuteStr, setMinuteStr] = useState('00');
   const [second, setSecond] = useState(0);
   const [tz, setTz] = useState(timezone || getSystemTimezoneString());
+  const wasVisibleRef = useRef(false);
 
+  // Sync incoming props into local picker state ONLY on the false -> true open transition,
+  // so live clock ticks on the parent screen never wipe in-progress user edits.
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!justOpened) return;
+
     const dp = parseDateParts(date || getCurrentDateString());
     const tp = parseTimeParts(time || getCurrentTimeString());
     setViewYear(dp.year);

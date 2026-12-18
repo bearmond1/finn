@@ -1,38 +1,65 @@
+import type { SQLiteBindValue } from 'expo-sqlite';
 import { getDatabase, generateUUID } from './sqlite';
 import { Category, CategoryKind, TransactionType } from './types';
+import {
+  KNOWN_INCOME_CATEGORY_NAMES,
+  isProtectedCategory,
+  isIncomeCategory,
+  buildCategoryPathMap,
+  buildCategoryTree,
+  type CategoryTreeNode,
+} from './category-tree';
 
-export interface CategoryTreeNode {
-  category: Category;
-  children: CategoryTreeNode[];
-  depth: number;
-  path: string;
+export {
+  isProtectedCategory,
+  isIncomeCategory,
+  buildCategoryPathMap,
+  buildCategoryTree,
+  type CategoryTreeNode,
+};
+
+interface CategoryDbRow {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  icon: string | null;
+  color: string | null;
+  kind: string | null;
+  is_system: number;
+  archived: number;
+  created_at: string;
+  updated_at: string;
+  usage_count?: number | null;
 }
 
-const PROTECTED_CATEGORY_NAMES = new Set(['Other', 'Other Income', 'Income']);
-
-const KNOWN_INCOME_NAMES = new Set([
-  'income',
-  'salary & wages',
-  'freelance & contract',
-  'investments & dividends',
-  'interest & yield',
-  'gifts & grants',
-  'refunds & reimbursements',
-  'other income',
-]);
-
-export function isProtectedCategory(cat: Category): boolean {
-  return PROTECTED_CATEGORY_NAMES.has(cat.name);
-}
-
-function mapCategoryRow(r: any): Category {
+function mapCategoryRow(r: CategoryDbRow): Category {
   return {
-    ...r,
+    id: r.id,
+    name: r.name,
+    parent_id: r.parent_id,
+    icon: r.icon,
+    color: r.color,
     kind: r.kind === 'income' ? 'income' : r.kind === 'expense' ? 'expense' : null,
     is_system: Boolean(r.is_system),
     archived: Boolean(r.archived),
+    created_at: r.created_at,
+    updated_at: r.updated_at,
     usage_count: Number(r.usage_count ?? 0),
   };
+}
+
+/**
+ * Lightweight category lookup without transaction usage counts (for internal ancestry/path checks).
+ */
+export function listCategoriesRaw(includeArchived = false): Category[] {
+  const db = getDatabase();
+  const sql = `
+    SELECT id, name, parent_id, icon, color, kind, is_system, archived, created_at, updated_at
+    FROM categories
+    ${includeArchived ? '' : 'WHERE archived = 0'}
+    ORDER BY name ASC;
+  `;
+  return db.getAllSync<CategoryDbRow>(sql).map(mapCategoryRow);
 }
 
 export function listCategories(includeArchived = false): Category[] {
@@ -40,55 +67,32 @@ export function listCategories(includeArchived = false): Category[] {
   const sql = `
     SELECT
       c.*,
-      (
-        SELECT COUNT(*)
-        FROM transactions t
-        WHERE t.category_id = c.id AND t.is_deleted = 0
-      ) as usage_count
+      COUNT(t.id) as usage_count
     FROM categories c
+    LEFT JOIN transactions t
+      ON t.category_id = c.id AND t.is_deleted = 0
     ${includeArchived ? '' : 'WHERE c.archived = 0'}
+    GROUP BY c.id
     ORDER BY c.name ASC;
   `;
-  const rows = db.getAllSync<any>(sql);
-  return rows.map(mapCategoryRow);
+  return db.getAllSync<CategoryDbRow>(sql).map(mapCategoryRow);
 }
 
 export function getCategory(id: string): Category | null {
   const db = getDatabase();
-  const row = db.getFirstSync<any>(
+  const row = db.getFirstSync<CategoryDbRow>(
     `SELECT
        c.*,
-       (SELECT COUNT(*) FROM transactions t WHERE t.category_id = c.id AND t.is_deleted = 0) as usage_count
+       COUNT(t.id) as usage_count
      FROM categories c
-     WHERE c.id = ?;`,
+     LEFT JOIN transactions t
+       ON t.category_id = c.id AND t.is_deleted = 0
+     WHERE c.id = ?
+     GROUP BY c.id;`,
     [id]
   );
   if (!row) return null;
   return mapCategoryRow(row);
-}
-
-export function isIncomeCategory(cat: Category, byId: Map<string, Category>): boolean {
-  if (cat.kind === 'income') return true;
-  if (cat.kind === 'expense') {
-    // Still double-check ancestry in case synced records didn't populate kind
-    const lowerSelf = cat.name.trim().toLowerCase();
-    if (KNOWN_INCOME_NAMES.has(lowerSelf) || lowerSelf.includes('income')) {
-      return true;
-    }
-  }
-  let curr: Category | undefined = cat;
-  const visited = new Set<string>();
-  while (curr) {
-    if (curr.kind === 'income') return true;
-    const lower = curr.name.trim().toLowerCase();
-    if (KNOWN_INCOME_NAMES.has(lower) || lower.includes('income')) {
-      return true;
-    }
-    if (!curr.parent_id || visited.has(curr.id)) break;
-    visited.add(curr.id);
-    curr = byId.get(curr.parent_id);
-  }
-  return false;
 }
 
 export function filterCategoriesByType(categories: Category[], type: TransactionType): Category[] {
@@ -97,7 +101,7 @@ export function filterCategoriesByType(categories: Category[], type: Transaction
   const byId = new Map(categories.map((c) => [c.id, c]));
   const hasMissingParent = categories.some((c) => c.parent_id && !byId.has(c.parent_id));
   if (hasMissingParent) {
-    for (const fullCat of listCategories(true)) {
+    for (const fullCat of listCategoriesRaw(true)) {
       if (!byId.has(fullCat.id)) {
         byId.set(fullCat.id, fullCat);
       }
@@ -113,7 +117,7 @@ export function filterCategoriesByType(categories: Category[], type: Transaction
 export function getDefaultCategory(type: TransactionType): Category | null {
   const db = getDatabase();
   const targetName = type === 'income' ? 'Other Income' : 'Other';
-  const row = db.getFirstSync<any>(
+  const row = db.getFirstSync<CategoryDbRow>(
     'SELECT * FROM categories WHERE name = ? AND archived = 0 LIMIT 1;',
     [targetName]
   );
@@ -122,7 +126,7 @@ export function getDefaultCategory(type: TransactionType): Category | null {
   }
 
   // Type-safe fallback so an income default NEVER returns an expense category
-  const active = listCategories(false);
+  const active = listCategoriesRaw(false);
   const typed = filterCategoriesByType(active, type);
   if (typed.length > 0) {
     const leaf = typed.find((c) => c.parent_id !== null) || typed[0];
@@ -133,7 +137,7 @@ export function getDefaultCategory(type: TransactionType): Category | null {
 
 export function listTopUsedCategories(type: TransactionType, limit = 8): Category[] {
   const db = getDatabase();
-  const rows = db.getAllSync<any>(
+  const rows = db.getAllSync<CategoryDbRow>(
     `SELECT
        c.*,
        COUNT(t.id) as usage_count
@@ -151,80 +155,24 @@ export function listTopUsedCategories(type: TransactionType, limit = 8): Categor
   return filtered.slice(0, limit);
 }
 
-export function buildCategoryPathMap(categories: Category[]): Map<string, string> {
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const pathMap = new Map<string, string>();
-
-  for (const cat of categories) {
-    const parts = [cat.name];
-    let curr: Category | undefined = cat;
-    const visited = new Set<string>([cat.id]);
-    while (curr?.parent_id) {
-      const parent = byId.get(curr.parent_id);
-      if (!parent || visited.has(parent.id)) break;
-      parts.push(parent.name);
-      visited.add(parent.id);
-      curr = parent;
-    }
-    parts.reverse();
-    pathMap.set(cat.id, parts.join(' > '));
-  }
-
-  return pathMap;
-}
-
-export function buildCategoryTree(categories: Category[]): CategoryTreeNode[] {
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const pathMap = buildCategoryPathMap(categories);
-  const childrenMap = new Map<string, Category[]>();
-
-  for (const cat of categories) {
-    const parentKey = cat.parent_id && byId.has(cat.parent_id) ? cat.parent_id : '__root__';
-    const list = childrenMap.get(parentKey) || [];
-    list.push(cat);
-    childrenMap.set(parentKey, list);
-  }
-
-  const sortByName = (list: Category[]) =>
-    [...list].sort((a, b) => a.name.localeCompare(b.name));
-
-  const buildNodes = (parentKey: string, depth: number, visited: Set<string>): CategoryTreeNode[] => {
-    const children = sortByName(childrenMap.get(parentKey) || []);
-    return children
-      .filter((c) => !visited.has(c.id))
-      .map((cat) => {
-        const nextVisited = new Set(visited);
-        nextVisited.add(cat.id);
-        return {
-          category: cat,
-          children: buildNodes(cat.id, depth + 1, nextVisited),
-          depth,
-          path: pathMap.get(cat.id) || cat.name,
-        };
-      });
-  };
-
-  return buildNodes('__root__', 0, new Set());
-}
-
 function resolveCategoryKind(
   explicitKind: CategoryKind | null | undefined,
   parentId: string | null | undefined,
-  name: string
+  name: string,
+  allById?: Map<string, Category>
 ): CategoryKind {
   if (explicitKind === 'income' || explicitKind === 'expense') {
     return explicitKind;
   }
   if (parentId) {
-    const all = listCategories(true);
-    const byId = new Map(all.map((c) => [c.id, c]));
+    const byId = allById ?? new Map(listCategoriesRaw(true).map((c) => [c.id, c]));
     const parent = byId.get(parentId);
     if (parent && isIncomeCategory(parent, byId)) {
       return 'income';
     }
   }
   const lower = name.trim().toLowerCase();
-  if (KNOWN_INCOME_NAMES.has(lower) || lower.includes('income')) {
+  if (KNOWN_INCOME_CATEGORY_NAMES.has(lower) || lower.includes('income')) {
     return 'income';
   }
   return 'expense';
@@ -273,7 +221,14 @@ export function updateCategory(
   }
 
   const updates: string[] = [];
-  const params: any[] = [];
+  const params: SQLiteBindValue[] = [];
+  let cachedById: Map<string, Category> | undefined;
+  const getById = () => {
+    if (!cachedById) {
+      cachedById = new Map(listCategoriesRaw(true).map((c) => [c.id, c]));
+    }
+    return cachedById;
+  };
 
   if (data.name !== undefined) {
     const trimmed = data.name.trim();
@@ -287,8 +242,7 @@ export function updateCategory(
       throw new Error('A category cannot be its own parent.');
     }
     if (data.parent_id) {
-      const all = listCategories(true);
-      const byId = new Map(all.map((c) => [c.id, c]));
+      const byId = getById();
       let curr = byId.get(data.parent_id);
       const visited = new Set<string>();
       while (curr) {
@@ -308,13 +262,13 @@ export function updateCategory(
     const resolved = resolveCategoryKind(
       data.kind,
       data.parent_id !== undefined ? data.parent_id : existing.parent_id,
-      data.name !== undefined ? data.name : existing.name
+      data.name !== undefined ? data.name : existing.name,
+      cachedById
     );
     updates.push('kind = ?');
     params.push(resolved);
   } else if (data.parent_id !== undefined && data.parent_id) {
-    const all = listCategories(true);
-    const byId = new Map(all.map((c) => [c.id, c]));
+    const byId = getById();
     const nextParent = byId.get(data.parent_id);
     if (nextParent) {
       updates.push('kind = ?');
@@ -357,36 +311,44 @@ export function deleteCategory(id: string): { reassignedCount: number } {
     throw new Error(`"${existing.name}" is a required default category and cannot be deleted.`);
   }
 
-  const all = listCategories(true);
+  const all = listCategoriesRaw(true);
   const byId = new Map(all.map((c) => [c.id, c]));
   const incomeCat = isIncomeCategory(existing, byId);
   const fallback = getDefaultCategory(incomeCat ? 'income' : 'expense');
   const fallbackId = fallback && fallback.id !== id ? fallback.id : null;
   const now = new Date().toISOString();
 
-  const countRow = db.getFirstSync<{ count: number }>(
-    'SELECT COUNT(*) as count FROM transactions WHERE category_id = ?;',
-    [id]
-  );
-  const reassignedCount = countRow?.count ?? 0;
+  let reassignedCount = 0;
 
-  db.runSync(
-    'UPDATE transactions SET category_id = ?, updated_at = ? WHERE category_id = ?;',
-    [fallbackId, now, id]
-  );
+  db.withTransactionSync(() => {
+    const countRow = db.getFirstSync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM transactions WHERE category_id = ?;',
+      [id]
+    );
+    reassignedCount = countRow?.count ?? 0;
 
-  // Also reassign any recurring rules referencing this deleted category
-  db.runSync(
-    'UPDATE recurring_transactions SET category_id = ?, updated_at = ? WHERE category_id = ?;',
-    [fallbackId, now, id]
-  );
+    db.runSync(
+      'UPDATE transactions SET category_id = ?, updated_at = ? WHERE category_id = ?;',
+      [fallbackId, now, id]
+    );
 
-  db.runSync(
-    'UPDATE categories SET parent_id = ?, updated_at = ? WHERE parent_id = ?;',
-    [existing.parent_id || null, now, id]
-  );
+    db.runSync(
+      'UPDATE recurring_transactions SET category_id = ?, updated_at = ? WHERE category_id = ?;',
+      [fallbackId, now, id]
+    );
 
-  db.runSync('DELETE FROM categories WHERE id = ?;', [id]);
+    db.runSync(
+      'UPDATE sms_suggestions SET category_id = ?, updated_at = ? WHERE category_id = ?;',
+      [fallbackId, now, id]
+    );
+
+    db.runSync(
+      'UPDATE categories SET parent_id = ?, updated_at = ? WHERE parent_id = ?;',
+      [existing.parent_id || null, now, id]
+    );
+
+    db.runSync('DELETE FROM categories WHERE id = ?;', [id]);
+  });
 
   return { reassignedCount };
 }

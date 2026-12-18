@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   LayoutChangeEvent,
@@ -28,6 +28,11 @@ const DOWNWARD_BREAKOUT_PAST_DP = 110;
  */
 const RETURN_SNAP_WINDOW_DP = 44;
 
+export interface ScrollableHandle {
+  scrollToOffset?: (params: { offset: number; animated?: boolean }) => void;
+  scrollTo?: (params: { y: number; animated?: boolean }) => void;
+}
+
 /**
  * Enables scrolling up to 0.5 of the screen/viewport height past the end of content
  * while providing a crisp magnetic sticking point where the lowest element rests
@@ -37,7 +42,9 @@ const RETURN_SNAP_WINDOW_DP = 44;
  * - Starting a drag while already at/below the sticking point lets the user
  *   overscroll freely up to 0.5 of the screen.
  */
-export function useMagneticScroll<T = any>(extraBottomOffset = 0) {
+export function useMagneticScroll<T extends ScrollableHandle = any>(
+  extraBottomOffset = 0
+) {
   const scrollRef = useRef<T | null>(null);
   const [windowHeight, setWindowHeight] = useState<number>(() =>
     Math.round(Dimensions.get('window').height)
@@ -71,7 +78,9 @@ export function useMagneticScroll<T = any>(extraBottomOffset = 0) {
   );
   const spacerHeight = maxOverscroll + extraBottomOffset;
   const spacerHeightRef = useRef<number>(spacerHeight);
-  spacerHeightRef.current = spacerHeight;
+  useLayoutEffect(() => {
+    spacerHeightRef.current = spacerHeight;
+  }, [spacerHeight]);
 
   const getMagneticY = useCallback((): number | null => {
     const vp = viewportHeightRef.current;
@@ -84,7 +93,7 @@ export function useMagneticScroll<T = any>(extraBottomOffset = 0) {
   }, [extraBottomOffset]);
 
   const scrollToMagnetic = useCallback((targetY: number, animated = true) => {
-    const target: any = scrollRef.current;
+    const target = scrollRef.current;
     if (!target) return;
 
     isSnappingRef.current = true;

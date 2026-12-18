@@ -36,9 +36,16 @@ export function KeyboardSheetModal({
   fillHeight = false,
 }: KeyboardSheetModalProps) {
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [windowHeight, setWindowHeight] = useState(Dimensions.get('window').height);
+  const [windowHeight, setWindowHeight] = useState(() => Dimensions.get('window').height);
 
   useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      return;
+    }
+
+    setWindowHeight(Dimensions.get('window').height);
+
     const dimSub = Dimensions.addEventListener('change', ({ window }: { window: ScaledSize }) => {
       setWindowHeight(window.height);
     });
@@ -57,13 +64,11 @@ export function KeyboardSheetModal({
       showSub.remove();
       hideSub.remove();
     };
-  }, []);
-
-  useEffect(() => {
-    if (!visible) {
-      setKeyboardHeight(0);
-    }
   }, [visible]);
+
+  if (!visible) {
+    return null;
+  }
 
   const availableHeight = Math.max(
     260,
@@ -102,7 +107,7 @@ export function KeyboardSheetModal({
           style={[
             styles.sheet,
             { maxHeight: availableHeight },
-            fillHeight ? { minHeight: availableHeight } : null,
+            fillHeight ? { height: availableHeight } : null,
             sheetStyle,
           ]}>
           {children}

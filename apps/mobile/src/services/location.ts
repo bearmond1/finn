@@ -2,11 +2,9 @@ import { useEffect, useState } from 'react';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 import * as Location from 'expo-location';
 
-import {
-  guessDefaultsFromLocation,
-  isLocationGuessEnabled,
-  LocationGuess,
-} from '@/db/repo';
+import { guessDefaultsFromLocation, type LocationGuess } from '@/db/predictions';
+import { isLocationGuessEnabled } from '@/db/settings';
+import { formatGeocodePlace } from '@/utils/geo';
 
 export const NEARBY_RADIUS_METERS = 20;
 
@@ -39,6 +37,7 @@ let currentSnapshot: LocationSnapshot = {
 const listeners = new Set<Listener>();
 let lifecycleInitialized = false;
 let refreshInFlight: Promise<LocationSnapshot> | null = null;
+let geocodeSeq = 0;
 
 function emit(patch: Partial<LocationSnapshot>) {
   currentSnapshot = { ...currentSnapshot, ...patch };
@@ -63,14 +62,6 @@ export function useLocationSnapshot(): LocationSnapshot {
   const [snap, setSnap] = useState<LocationSnapshot>(currentSnapshot);
   useEffect(() => subscribeLocation(setSnap), []);
   return snap;
-}
-
-function formatGeocodePlace(place: Location.LocationGeocodedAddress): string | null {
-  const parts = [place.name, place.street, place.city]
-    .map((p) => (p || '').trim())
-    .filter(Boolean);
-  const unique = Array.from(new Set(parts));
-  return unique.length > 0 ? unique.slice(0, 2).join(', ') : null;
 }
 
 function applyCoords(latitude: number, longitude: number, accuracy: number | null) {
@@ -185,8 +176,9 @@ export async function captureCurrentLocationFast(): Promise<{
     if (!coords) return null;
 
     applyCoords(coords.latitude, coords.longitude, coords.accuracy ?? null);
+    const seq = ++geocodeSeq;
     const geo = await resolvePlaceName(coords.latitude, coords.longitude);
-    if (geo.locationName || geo.isoCountryCode) {
+    if (seq === geocodeSeq && (geo.locationName || geo.isoCountryCode)) {
       emit({
         locationName: geo.locationName ?? currentSnapshot.locationName,
         isoCountryCode: geo.isoCountryCode ?? currentSnapshot.isoCountryCode,
@@ -262,13 +254,16 @@ export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {
         }),
         6000
       );
+      if (fresh?.coords) {
+        applyCoords(fresh.coords.latitude, fresh.coords.longitude, fresh.coords.accuracy ?? null);
+      }
 
-      const coords = fresh?.coords || balanced?.coords || lastKnown?.coords;
-      if (coords) {
-        applyCoords(coords.latitude, coords.longitude, coords.accuracy ?? null);
-
-        // Best-effort reverse geocode (never blocks offline)
-        resolvePlaceName(coords.latitude, coords.longitude).then((geo) => {
+      const bestCoords = fresh?.coords || balanced?.coords || lastKnown?.coords;
+      if (bestCoords) {
+        const seq = ++geocodeSeq;
+        // Best-effort reverse geocode (never blocks offline; monotonic seq blocks stale overwrites)
+        resolvePlaceName(bestCoords.latitude, bestCoords.longitude).then((geo) => {
+          if (seq !== geocodeSeq) return;
           if (geo.locationName || geo.isoCountryCode) {
             emit({
               locationName: geo.locationName ?? currentSnapshot.locationName,
@@ -295,10 +290,8 @@ export function initLocationLifecycle(): () => void {
   }
   lifecycleInitialized = true;
 
-  // 1. Run immediately when app opens
   refreshLocationAndGuess();
 
-  // 2. Re-run whenever app returns to foreground / screen is unblocked
   let prevState: string = AppState.currentState ?? 'active';
   const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
     if (prevState !== 'active' && nextState === 'active') {

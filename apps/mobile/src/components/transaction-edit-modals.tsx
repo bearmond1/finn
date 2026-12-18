@@ -37,7 +37,7 @@ export function AccountPickerModal({
       <View style={styles.header}>
         <Text style={styles.title}>{title}</Text>
         <View style={styles.headerRight}>
-          {selectedAccountId && onOpenAccount && (
+          {selectedAccountId && onOpenAccount ? (
             <TouchableOpacity
               style={styles.openAccBtn}
               onPress={() => {
@@ -46,7 +46,7 @@ export function AccountPickerModal({
               }}>
               <Text style={styles.openAccBtnText}>View Account ›</Text>
             </TouchableOpacity>
-          )}
+          ) : null}
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Text style={styles.closeBtnText}>Done</Text>
           </TouchableOpacity>

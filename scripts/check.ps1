@@ -20,4 +20,8 @@ Write-Host "==> Checking mobile TypeScript..." -ForegroundColor Cyan
 npm.cmd --prefix apps/mobile run typecheck
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "==> Running mobile unit tests..." -ForegroundColor Cyan
+npm.cmd --prefix apps/mobile run test
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "==> All checks passed!" -ForegroundColor Green

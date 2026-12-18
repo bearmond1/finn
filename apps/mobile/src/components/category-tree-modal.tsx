@@ -189,20 +189,6 @@ export function CategoryTreeModal({
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 18,
-    paddingHorizontal: 18,
-    paddingBottom: 28,
-    maxHeight: '82%',
-  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',

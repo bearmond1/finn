@@ -48,6 +48,7 @@ object SmsLocationStore {
     longitude: Double,
     accuracy: Float?
   ) {
+    if (!latitude.isFinite() || !longitude.isFinite()) return
     synchronized(lock) {
       val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       val raw = prefs.getString(KEY_CAPTURED_LOCATIONS, "[]") ?: "[]"
@@ -106,15 +107,23 @@ object SmsLocationStore {
         val obj = arr.optJSONObject(i) ?: continue
         val receivedAtMs = obj.optLong("receivedAtMs", 0L)
         if (receivedAtMs < cutoff) continue
-        val accVal: Double? = if (obj.isNull("accuracy")) null else obj.optDouble("accuracy")
+        val lat = obj.optDouble("latitude", Double.NaN)
+        val lon = obj.optDouble("longitude", Double.NaN)
+        if (!lat.isFinite() || !lon.isFinite()) continue
+        val accVal: Double? = if (obj.isNull("accuracy")) {
+          null
+        } else {
+          val a = obj.optDouble("accuracy", Double.NaN)
+          if (a.isFinite()) a else null
+        }
         list.add(
           mapOf(
             "sender" to obj.optString("sender", ""),
             "receivedAtMs" to receivedAtMs.toDouble(),
             "smsTimestampMs" to obj.optLong("smsTimestampMs", receivedAtMs).toDouble(),
             "bodySnippet" to obj.optString("bodySnippet", ""),
-            "latitude" to obj.optDouble("latitude"),
-            "longitude" to obj.optDouble("longitude"),
+            "latitude" to lat,
+            "longitude" to lon,
             "accuracy" to accVal
           )
         )

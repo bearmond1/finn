@@ -36,7 +36,7 @@ class SmsLocationReceiver : BroadcastReceiver() {
     if (messages.isNullOrEmpty()) return
 
     val receivedAtMs = System.currentTimeMillis()
-    val grouped = LinkedHashMap<String, Pair<Long, StringBuilder>>()
+    val grouped = LinkedHashMap<String, Triple<String, Long, StringBuilder>>()
     for (msg in messages) {
       val sender = msg.displayOriginatingAddress?.trim()
         ?: msg.originatingAddress?.trim()
@@ -47,28 +47,22 @@ class SmsLocationReceiver : BroadcastReceiver() {
       val bodyPart = msg.messageBody ?: ""
       val ts = if (msg.timestampMillis > 0L) msg.timestampMillis else receivedAtMs
       if (existing == null) {
-        grouped[key] = Pair(ts, StringBuilder(bodyPart))
+        grouped[key] = Triple(sender, ts, StringBuilder(bodyPart))
       } else {
-        existing.second.append(bodyPart)
+        existing.third.append(bodyPart)
       }
     }
 
     val matched = ArrayList<IncomingSms>()
-    for ((_, pair) in grouped) {
-      // Find original cased sender from messages matching this group
-      val firstMsg = messages.firstOrNull {
-        val s = (it.displayOriginatingAddress ?: it.originatingAddress ?: "").trim()
-        s.isNotEmpty() && SmsLocationStore.isWatchedSender(context, s) &&
-          (grouped[s.lowercase()] === pair)
-      } ?: continue
-      val sender = (firstMsg.displayOriginatingAddress ?: firstMsg.originatingAddress ?: "").trim()
+    for ((_, group) in grouped) {
+      val (sender, ts, bodyBuf) = group
       if (!SmsLocationStore.isWatchedSender(context, sender)) continue
       matched.add(
         IncomingSms(
           sender = sender,
           receivedAtMs = receivedAtMs,
-          smsTimestampMs = pair.first,
-          bodySnippet = SmsLocationStore.normalizeBodySnippet(pair.second.toString())
+          smsTimestampMs = ts,
+          bodySnippet = SmsLocationStore.normalizeBodySnippet(bodyBuf.toString())
         )
       )
     }
@@ -89,30 +83,35 @@ class SmsLocationReceiver : BroadcastReceiver() {
     val pendingResult = goAsync()
     val executor = Executors.newSingleThreadExecutor()
 
-    executor.execute {
-      try {
-        val loc = captureCurrentOrRecentLocation(appContext)
-        if (loc != null) {
-          val acc = if (loc.hasAccuracy()) loc.accuracy else null
-          for (sms in matched) {
-            SmsLocationStore.recordCapturedLocation(
-              context = appContext,
-              sender = sms.sender,
-              receivedAtMs = sms.receivedAtMs,
-              smsTimestampMs = sms.smsTimestampMs,
-              bodySnippet = sms.bodySnippet,
-              latitude = loc.latitude,
-              longitude = loc.longitude,
-              accuracy = acc
-            )
+    try {
+      executor.execute {
+        try {
+          val loc = captureCurrentOrRecentLocation(appContext)
+          if (loc != null) {
+            val acc = if (loc.hasAccuracy()) loc.accuracy else null
+            for (sms in matched) {
+              SmsLocationStore.recordCapturedLocation(
+                context = appContext,
+                sender = sms.sender,
+                receivedAtMs = sms.receivedAtMs,
+                smsTimestampMs = sms.smsTimestampMs,
+                bodySnippet = sms.bodySnippet,
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                accuracy = acc
+              )
+            }
           }
+        } catch (_: Throwable) {
+          // Never crash BroadcastReceiver in background
+        } finally {
+          pendingResult.finish()
+          executor.shutdown()
         }
-      } catch (_: Throwable) {
-        // Never crash BroadcastReceiver in background
-      } finally {
-        pendingResult.finish()
-        executor.shutdown()
       }
+    } catch (_: Throwable) {
+      pendingResult.finish()
+      executor.shutdown()
     }
   }
 

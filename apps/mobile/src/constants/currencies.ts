@@ -198,21 +198,31 @@ export function getDeviceLocale(): string {
 }
 
 export function currencyFromLocale(locale?: string): string | null {
-  const raw = (locale || getDeviceLocale()).replace('_', '-');
-  const parts = raw.split('-');
-  if (parts.length >= 2) {
-    const region = parts[parts.length - 1].toUpperCase();
-    if (COUNTRY_TO_CURRENCY[region]) {
-      return COUNTRY_TO_CURRENCY[region];
+  const raw = (locale || getDeviceLocale()).replace(/_/g, '-');
+  // Strip BCP-47 extension/private-use subtags (-u-..., -t-..., -x-...) before scanning region
+  const baseTag = raw.split(/-(?:u|t|x)-/i)[0];
+  const parts = baseTag.split('-').filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    if (/^[A-Za-z]{2}$/.test(part)) {
+      const region = part.toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(COUNTRY_TO_CURRENCY, region)) {
+        return COUNTRY_TO_CURRENCY[region];
+      }
     }
   }
-  const lang = parts[0].toLowerCase();
-  return LANGUAGE_TO_CURRENCY[lang] || null;
+  const lang = (parts[0] || '').toLowerCase();
+  return Object.prototype.hasOwnProperty.call(LANGUAGE_TO_CURRENCY, lang)
+    ? LANGUAGE_TO_CURRENCY[lang]
+    : null;
 }
 
 export function currencyFromCountry(isoCountryCode?: string | null): string | null {
   if (!isoCountryCode) return null;
-  return COUNTRY_TO_CURRENCY[isoCountryCode.trim().toUpperCase()] || null;
+  const key = isoCountryCode.trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(COUNTRY_TO_CURRENCY, key)
+    ? COUNTRY_TO_CURRENCY[key]
+    : null;
 }
 
 export function deduceSuggestedCurrencies(opts: {

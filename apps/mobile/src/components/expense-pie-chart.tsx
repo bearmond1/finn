@@ -1,7 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import { formatMoney } from '@/utils/format';
+import type { ExpenseCategoryRow } from '@/db/transactions';
+import { convertToBaseCurrency } from '@/services/fx-math';
+import { formatMoney, round2 } from '@/utils/format';
+
+const PIE_PALETTE = [
+  '#FF6B6B',
+  '#4DABF7',
+  '#FFA94D',
+  '#51CF66',
+  '#9775FA',
+  '#20C997',
+  '#F06595',
+  '#FAB005',
+];
 
 export interface ExpensePieSlice {
   key: string;
@@ -10,6 +23,85 @@ export interface ExpensePieSlice {
   color: string;
   amount: number;
   percent: number;
+}
+
+export function buildExpensePieSlices(
+  rows: ExpenseCategoryRow[],
+  displayCurrency: string,
+  fxRates: Record<string, number>,
+  maxSlices = 6
+): { slices: ExpensePieSlice[]; total: number; currency: string } {
+  const grouped = new Map<
+    string,
+    { key: string; name: string; icon: string; color: string | null; amount: number }
+  >();
+
+  for (const row of rows) {
+    const converted =
+      row.currency.toUpperCase() === displayCurrency.toUpperCase()
+        ? row.amount
+        : convertToBaseCurrency(row.amount, row.currency, displayCurrency, fxRates);
+    if (!Number.isFinite(converted) || converted <= 0) continue;
+    const key = row.category_id || `name:${row.category_name.toLowerCase()}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.amount += converted;
+    } else {
+      grouped.set(key, {
+        key,
+        name: row.category_name,
+        icon: row.category_icon || '📦',
+        color: row.category_color,
+        amount: converted,
+      });
+    }
+  }
+
+  const sorted = Array.from(grouped.values()).sort((a, b) => b.amount - a.amount);
+  const total = sorted.reduce((sum, item) => sum + item.amount, 0);
+  if (total <= 0) {
+    return { slices: [], total: 0, currency: displayCurrency };
+  }
+
+  const top = sorted.slice(0, maxSlices);
+  const rest = sorted.slice(maxSlices);
+  if (rest.length > 0) {
+    const otherAmt = rest.reduce((sum, item) => sum + item.amount, 0);
+    top.push({
+      key: '__other_tail__',
+      name: `Other (${rest.length})`,
+      icon: '📦',
+      color: '#ADB5BD',
+      amount: otherAmt,
+    });
+  }
+
+  const usedColors = new Set<string>();
+  let paletteIdx = 0;
+  const slices: ExpensePieSlice[] = top.map((item) => {
+    let color = item.color && /^#[0-9A-Fa-f]{6}$/.test(item.color) ? item.color : null;
+    if (!color || usedColors.has(color.toUpperCase())) {
+      while (
+        paletteIdx < PIE_PALETTE.length &&
+        usedColors.has(PIE_PALETTE[paletteIdx].toUpperCase())
+      ) {
+        paletteIdx += 1;
+      }
+      color = PIE_PALETTE[paletteIdx % PIE_PALETTE.length];
+      paletteIdx += 1;
+    }
+    usedColors.add(color.toUpperCase());
+    return {
+      key: item.key,
+      name: item.name,
+      icon: item.icon,
+      color,
+      amount: round2(item.amount),
+      percent: (item.amount / total) * 100,
+    };
+  });
+
+  return { slices, total: round2(total), currency: displayCurrency };
 }
 
 interface ExpensePieChartCardProps {

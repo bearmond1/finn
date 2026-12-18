@@ -1,11 +1,22 @@
 import * as SQLite from 'expo-sqlite';
+import { KNOWN_INCOME_CATEGORY_NAMES } from './category-tree';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
 export function getDatabase(): SQLite.SQLiteDatabase {
   if (!dbInstance) {
-    dbInstance = SQLite.openDatabaseSync('finn.db');
-    initDatabase(dbInstance);
+    const db = SQLite.openDatabaseSync('finn.db');
+    try {
+      initDatabase(db);
+    } catch (err) {
+      try {
+        db.closeSync();
+      } catch {
+        // Ignore close failure while propagating init error
+      }
+      throw err;
+    }
+    dbInstance = db;
   }
   return dbInstance;
 }
@@ -21,19 +32,22 @@ export function generateUUID(): string {
   });
 }
 
-const KNOWN_INCOME_CATEGORY_NAMES = new Set([
-  'income',
-  'salary & wages',
-  'freelance & contract',
-  'investments & dividends',
-  'interest & yield',
-  'gifts & grants',
-  'refunds & reimbursements',
-  'other income',
-]);
-
 function initDatabase(db: SQLite.SQLiteDatabase) {
+  // WAL + busy_timeout cannot run inside a transaction; configure them first
+  db.execSync('PRAGMA journal_mode = WAL;');
+  db.execSync('PRAGMA synchronous = NORMAL;');
+  db.execSync('PRAGMA busy_timeout = 5000;');
   db.execSync('PRAGMA foreign_keys = ON;');
+
+  db.withTransactionSync(() => {
+    createSchemaAndIndexes(db);
+    seedDefaultCategories(db);
+    backfillAndEnsureIncomeCategories(db);
+    seedDefaultAccountIfEmpty(db);
+  });
+}
+
+function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
 
   // Accounts table
   db.execSync(`
@@ -216,9 +230,37 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
     );
   `);
 
-  seedDefaultCategories(db);
-  backfillAndEnsureIncomeCategories(db);
-  seedDefaultAccountIfEmpty(db);
+  // Secondary indexes for balances, feed, category usage, geo, recurring, and SMS matching
+  db.execSync(`
+    CREATE INDEX IF NOT EXISTS idx_transactions_account_del_ts
+      ON transactions(account_id, is_deleted, timestamp_unix DESC);
+    CREATE INDEX IF NOT EXISTS idx_transactions_to_account_del
+      ON transactions(to_account_id, is_deleted) WHERE to_account_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_transactions_del_ts
+      ON transactions(is_deleted, timestamp_unix DESC);
+    CREATE INDEX IF NOT EXISTS idx_transactions_cat_del
+      ON transactions(category_id, is_deleted);
+    CREATE INDEX IF NOT EXISTS idx_transactions_del_type_date
+      ON transactions(is_deleted, type, date);
+    CREATE INDEX IF NOT EXISTS idx_transactions_recurring
+      ON transactions(recurring_id) WHERE recurring_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_transactions_geo
+      ON transactions(is_deleted, latitude, longitude)
+      WHERE latitude IS NOT NULL AND longitude IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_transactions_payee_lookup
+      ON transactions(is_deleted, type, LOWER(TRIM(payee)))
+      WHERE payee IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_recurring_active_auto
+      ON recurring_transactions(active, auto_submit, next_due_date);
+    CREATE INDEX IF NOT EXISTS idx_recurring_series
+      ON recurring_transactions(series_id);
+    CREATE INDEX IF NOT EXISTS idx_sms_suggestions_status_acc_date
+      ON sms_suggestions(status, account_id, sms_date_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_sms_suggestions_acc_txn
+      ON sms_suggestions(account_id, transaction_id) WHERE transaction_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_categories_arch_parent
+      ON categories(archived, parent_id);
+  `);
 }
 
 const DEFAULT_CATEGORIES: Array<[string, string | null, string | null, string | null, 'income' | 'expense']> = [
@@ -341,6 +383,9 @@ export function backfillAndEnsureIncomeCategories(db: SQLite.SQLiteDatabase) {
       ['Salary & Wages', '💼', '#66BB6A'],
       ['Freelance & Contract', '💻', '#81C784'],
       ['Investments & Dividends', '📈', '#A5D6A7'],
+      ['Interest & Yield', '🪙', '#C8E6C9'],
+      ['Gifts & Grants', '🎁', '#E8F5E9'],
+      ['Refunds & Reimbursements', '🔄', '#A5D6A7'],
       ['Other Income', '➕', '#81C784'],
     ];
     for (const [name, icon, color] of defaults) {

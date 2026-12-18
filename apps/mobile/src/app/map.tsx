@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -49,7 +49,11 @@ function buildLeafletHtml(
     txns: Array<{ title: string; amountLabel: string; date: string }>;
   }>
 ): string {
-  const pinsJson = JSON.stringify(pins).replace(/</g, '\\u003c');
+  const pinsJson = JSON.stringify(pins)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -145,12 +149,23 @@ export default function SpendingMapScreen() {
     Number.isFinite(centerLat) &&
     Number.isFinite(centerLon);
 
+  const fxReqSeqRef = useRef(0);
+
   const loadPins = useCallback(() => {
     const base = getBaseCurrency();
     setBaseCurrency(base);
     const cached = getCachedOrFallbackRates(base);
     setRates(cached.rates);
-    getExchangeRates(base).then((res) => setRates(res.rates));
+    const seq = ++fxReqSeqRef.current;
+    getExchangeRates(base)
+      .then((res) => {
+        if (seq === fxReqSeqRef.current) {
+          setRates(res.rates);
+        }
+      })
+      .catch(() => {
+        // Fallback rates are already displayed
+      });
 
     if (hasCenter && centerLat !== null && centerLon !== null) {
       try {
@@ -167,14 +182,11 @@ export default function SpendingMapScreen() {
         refreshLocationAndGuess();
       }
       loadPins();
+      return () => {
+        fxReqSeqRef.current += 1;
+      };
     }, [hasCenter, loadPins])
   );
-
-  useEffect(() => {
-    if (hasCenter) {
-      loadPins();
-    }
-  }, [hasCenter, loadPins]);
 
   const totalSpentInBase = useMemo(() => {
     let total = 0;
@@ -230,7 +242,10 @@ export default function SpendingMapScreen() {
           ) : (
             <WebView
               style={styles.webview}
-              originWhitelist={['*']}
+              originWhitelist={['about:blank', 'https://*']}
+              onShouldStartLoadWithRequest={(req) =>
+                req.url === 'about:blank' || req.url.startsWith('data:')
+              }
               source={{ html: mapHtml }}
               javaScriptEnabled
               domStorageEnabled
@@ -272,7 +287,7 @@ export default function SpendingMapScreen() {
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={() => {
-              refreshLocationAndGuess().then(loadPins);
+              refreshLocationAndGuess().catch(() => {});
             }}>
             <Text style={styles.refreshBtnText}>Refresh</Text>
           </TouchableOpacity>
