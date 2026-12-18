@@ -2,6 +2,8 @@
 
 Offline-first React Native + Expo mobile app for Finn using `expo-sqlite` (raw SQL, no ORM) and `@finn/api-client` for single-active-device cloud sync.
 
+See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the AI-focused technical reference covering SQLite schema, account/category prediction rules, SMS parsing/dedup/GPS capture, recurring schedules, and UI invariants.
+
 ## Local Development
 
 From the repository root:

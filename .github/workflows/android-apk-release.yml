@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - "apps/mobile/**"
+      - "!apps/mobile/**/*.md"
       - "packages/api-client/**"
       - ".github/workflows/android-apk-release.yml"
   workflow_dispatch:

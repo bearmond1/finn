@@ -62,6 +62,12 @@ tests/                        # Fast, zero-dependency pytest test suite
 7. **Keyboard-Safe Mobile Screens & Modals**:
    - Every existing and future screen or modal in `apps/mobile` that contains text/numeric inputs MUST adjust smoothly for the soft keyboard (`android.softwareKeyboardLayoutMode: "resize"`, `KeyboardAvoidingView`, `KeyboardSheetModal`, and `keyboardShouldPersistTaps="handled"`).
    - Opening the keyboard must never close an input modal or obscure the active input field.
+8. **Mobile Architecture Reference**:
+   - Read `apps/mobile/ARCHITECTURE.md` before modifying mobile business logic, SQLite schema, prediction/guessing heuristics, SMS sync, or recurring schedules.
+   - Update `apps/mobile/ARCHITECTURE.md` in the same commit whenever mobile rules, thresholds, or schema change.
+9. **Caveman Communication Default**:
+   - Use the `caveman` skill whenever possible for chat responses to minimize token usage while preserving every technical fact and negation.
+   - Keep persisted artifacts (code, comments, commit messages, and documentation files) in normal, clean technical English.
 
 ---
 

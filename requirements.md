@@ -456,6 +456,9 @@ Transfers
 
 ## Mobile App & Release Requirements
 
+> [!NOTE]
+> For up-to-date mobile business logic, SQLite schema, account/category prediction heuristics, SMS ingestion/deduplication/GPS capture, recurring schedules, and analytics UI implemented in Phase 3+, see [`apps/mobile/ARCHITECTURE.md`](./apps/mobile/ARCHITECTURE.md).
+
 - `FR-MOB-01` Offline-first React Native + Expo app (`apps/mobile`) using `expo-sqlite` with raw SQL (no ORM) and `@finn/api-client` for sync
 - `FR-MOB-02` Every rebuild of the mobile app MUST compile a release Android `.apk` (`finn-<tag>.apk`)
 - `FR-MOB-03` Every built `.apk` MUST be attached to a GitHub Release automatically via `.github/workflows/android-apk-release.yml` (or locally via `scripts/build-release-apk.ps1` / `scripts/build-release-apk.sh` using `gh`)
