@@ -686,12 +686,30 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
   return inserted;
 }
 
+let receiveSmsPromptedThisSession = false;
+
+async function ensureReceiveSmsPermissionOnce(): Promise<void> {
+  if (Platform.OS !== 'android' || receiveSmsPromptedThisSession) return;
+  try {
+    const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+    if (granted) {
+      receiveSmsPromptedThisSession = true;
+      return;
+    }
+    receiveSmsPromptedThisSession = true;
+    await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+  } catch {
+    // Best effort
+  }
+}
+
 let syncInFlight: Promise<number> | null = null;
 
 export async function syncBoundSmsThreads(targetAccountId?: string): Promise<number> {
   if (!isAndroidSmsSupported()) return 0;
   const hasPerm = await checkSmsPermission();
   if (!hasPerm) return 0;
+  await ensureReceiveSmsPermissionOnce();
 
   if (syncInFlight && !targetAccountId) {
     return syncInFlight;

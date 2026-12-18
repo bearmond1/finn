@@ -371,6 +371,97 @@ export function listTransactions(limit = 100, offset = 0, accountId?: string): T
   }));
 }
 
+export interface ExpenseCategoryRow {
+  category_id: string | null;
+  category_name: string;
+  category_icon: string | null;
+  category_color: string | null;
+  currency: string;
+  amount: number;
+}
+
+export function listExpensesLastNDays(days = 30, accountId?: string): ExpenseCategoryRow[] {
+  const db = getDatabase();
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - Math.max(1, days - 1));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const cutoffYmd = `${cutoffDate.getFullYear()}-${pad(cutoffDate.getMonth() + 1)}-${pad(cutoffDate.getDate())}`;
+
+  let where = "WHERE t.is_deleted = 0 AND t.type = 'expense' AND t.date >= ?";
+  const params: any[] = [cutoffYmd];
+  if (accountId) {
+    where += ' AND t.account_id = ?';
+    params.push(accountId);
+  }
+
+  const rows = db.getAllSync<any>(
+    `SELECT
+       t.category_id,
+       COALESCE(c.name, 'Other') as category_name,
+       c.icon as category_icon,
+       c.color as category_color,
+       t.currency,
+       SUM(t.amount) as total_amount
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     ${where}
+     GROUP BY t.category_id, COALESCE(c.name, 'Other'), c.icon, c.color, t.currency;`,
+    params
+  );
+
+  return rows.map((r) => ({
+    category_id: r.category_id ? String(r.category_id) : null,
+    category_name: String(r.category_name || 'Other'),
+    category_icon: r.category_icon ? String(r.category_icon) : null,
+    category_color: r.category_color ? String(r.category_color) : null,
+    currency: String(r.currency),
+    amount: Number(r.total_amount || 0),
+  }));
+}
+
+export function listTransactionsByRecurring(
+  recurringId: string,
+  seriesId?: string | null
+): Transaction[] {
+  const db = getDatabase();
+  const sql = seriesId
+    ? `SELECT
+         t.*,
+         a.name as account_name,
+         ta.name as to_account_name,
+         c.name as category_name,
+         c.icon as category_icon
+       FROM transactions t
+       LEFT JOIN accounts a ON t.account_id = a.id
+       LEFT JOIN accounts ta ON t.to_account_id = ta.id
+       LEFT JOIN categories c ON t.category_id = c.id
+       WHERE t.is_deleted = 0
+         AND (
+           t.recurring_id = ?
+           OR t.recurring_id IN (SELECT id FROM recurring_transactions WHERE series_id = ?)
+         )
+       ORDER BY t.timestamp_unix DESC;`
+    : `SELECT
+         t.*,
+         a.name as account_name,
+         ta.name as to_account_name,
+         c.name as category_name,
+         c.icon as category_icon
+       FROM transactions t
+       LEFT JOIN accounts a ON t.account_id = a.id
+       LEFT JOIN accounts ta ON t.to_account_id = ta.id
+       LEFT JOIN categories c ON t.category_id = c.id
+       WHERE t.is_deleted = 0 AND t.recurring_id = ?
+       ORDER BY t.timestamp_unix DESC;`;
+
+  const params = seriesId ? [recurringId, seriesId] : [recurringId];
+  const rows = db.getAllSync<any>(sql, params);
+  return rows.map((r) => ({
+    ...r,
+    is_deleted: Boolean(r.is_deleted),
+  }));
+}
+
 export function getTransaction(id: string): Transaction | null {
   const db = getDatabase();
   const row = db.getFirstSync<any>(
@@ -417,6 +508,7 @@ export function createTransaction(data: {
   locationName?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  recurringId?: string | null;
 }): Transaction {
   const db = getDatabase();
   const type = data.type || 'expense';
@@ -461,13 +553,13 @@ export function createTransaction(data: {
       id, type, amount, currency, exchange_rate, converted_amount,
       account_id, to_account_id, category_id,
       date, time, timezone, timestamp_unix,
-      payee, note, tags, attachments, location_name, latitude, longitude,
+      payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
       created_at, updated_at, is_deleted
     ) VALUES (
       ?, ?, ?, ?, 1.0, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, NULL, ?, ?, ?,
+      ?, ?, ?, NULL, ?, ?, ?, ?,
       ?, ?, 0
     );`,
     [
@@ -489,6 +581,7 @@ export function createTransaction(data: {
       data.locationName || null,
       data.latitude ?? null,
       data.longitude ?? null,
+      data.recurringId || null,
       isoNow,
       isoNow,
     ]
@@ -937,6 +1030,9 @@ export function updateTransaction(
     timezone?: string | null;
     payee?: string | null;
     note?: string | null;
+    locationName?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
   }
 ): Transaction {
   const db = getDatabase();
@@ -1040,6 +1136,18 @@ export function updateTransaction(
   if (data.note !== undefined) {
     updates.push('note = ?');
     params.push(data.note ? data.note.trim() : null);
+  }
+  if (data.locationName !== undefined) {
+    updates.push('location_name = ?');
+    params.push(data.locationName ? data.locationName.trim() : null);
+  }
+  if (data.latitude !== undefined) {
+    updates.push('latitude = ?');
+    params.push(data.latitude);
+  }
+  if (data.longitude !== undefined) {
+    updates.push('longitude = ?');
+    params.push(data.longitude);
   }
 
   if (updates.length > 0) {

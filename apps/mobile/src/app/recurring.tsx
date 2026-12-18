@@ -34,6 +34,7 @@ import {
   listRecurringSeriesHistory,
   listRecurringTransactions,
   listTopUsedCategories,
+  listTransactionsByRecurring,
   processAutoSubmitRecurring,
   shiftNextAndAlterSchedule,
   shiftNextAndKeepSchedule,
@@ -45,6 +46,7 @@ import {
   Category,
   RecurringFrequency,
   RecurringTransaction,
+  Transaction,
   TransactionType,
 } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -89,6 +91,7 @@ export default function RecurringTransactionsScreen() {
   // Detail / Shift Action Sheet
   const [selectedRule, setSelectedRule] = useState<RecurringTransaction | null>(null);
   const [seriesHistory, setSeriesHistory] = useState<RecurringTransaction[]>([]);
+  const [ruleTransactions, setRuleTransactions] = useState<Transaction[]>([]);
 
   // Create / Edit Form Sheet
   const [editorVisible, setEditorVisible] = useState(false);
@@ -127,6 +130,9 @@ export default function RecurringTransactionsScreen() {
         setSelectedRule(refreshed);
         if (refreshed) {
           setSeriesHistory(listRecurringSeriesHistory(refreshed.series_id));
+          setRuleTransactions(listTransactionsByRecurring(refreshed.id, refreshed.series_id));
+        } else {
+          setRuleTransactions([]);
         }
       }
     } catch (e) {
@@ -341,6 +347,7 @@ export default function RecurringTransactionsScreen() {
   const openRuleActions = (rule: RecurringTransaction) => {
     setSelectedRule(rule);
     setSeriesHistory(listRecurringSeriesHistory(rule.series_id));
+    setRuleTransactions(listTransactionsByRecurring(rule.id, rule.series_id));
   };
 
   const handleDeleteRule = (rule: RecurringTransaction) => {
@@ -696,6 +703,58 @@ export default function RecurringTransactionsScreen() {
                 onPress={() => handleDeleteRule(selectedRule)}>
                 <Text style={styles.dangerBtnText}>Delete</Text>
               </TouchableOpacity>
+            </View>
+
+            {/* Recorded Transactions for this Recurring Schedule */}
+            <View style={styles.ruleTxnsSection}>
+              <Text style={styles.groupLabel}>
+                Recorded Transactions ({ruleTransactions.length})
+              </Text>
+              {ruleTransactions.length === 0 ? (
+                <Text style={styles.ruleTxnsEmpty}>
+                  No transactions recorded from this schedule yet.
+                </Text>
+              ) : (
+                <View style={styles.ruleTxnsList}>
+                  {ruleTransactions.map((t) => {
+                    const tIsIncome = t.type === 'income';
+                    const tIsTransfer = t.type === 'transfer';
+                    const tSign = tIsIncome ? '+' : tIsTransfer ? '⇄' : '-';
+                    const tColor = tIsIncome ? '#2E7D32' : tIsTransfer ? '#1565C0' : '#D32F2F';
+                    return (
+                      <TouchableOpacity
+                        key={t.id}
+                        activeOpacity={0.7}
+                        style={styles.ruleTxnRow}
+                        onPress={() => {
+                          setSelectedRule(null);
+                          router.push(`/transaction/${t.id}` as any);
+                        }}>
+                        <View style={styles.ruleTxnLeft}>
+                          <Text style={styles.ruleTxnIcon}>
+                            {tIsTransfer ? '⇄' : t.category_icon || '📦'}
+                          </Text>
+                          <View style={styles.ruleTxnInfo}>
+                            <Text style={styles.ruleTxnTitle} numberOfLines={1}>
+                              {t.payee || t.category_name || t.type}
+                            </Text>
+                            <Text style={styles.ruleTxnMeta} numberOfLines={1}>
+                              {t.date}
+                              {t.time ? ` ${t.time.slice(0, 5)}` : ''} • {t.account_name}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.ruleTxnRight}>
+                          <Text style={[styles.ruleTxnAmount, { color: tColor }]}>
+                            {tSign} {t.currency} {formatMoney(Number(t.amount))}
+                          </Text>
+                          <Text style={styles.chevron}>›</Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           </MagneticModalScrollView>
         )}
@@ -1378,6 +1437,64 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#C62828',
+  },
+  ruleTxnsSection: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#E9ECEF',
+    gap: 8,
+  },
+  ruleTxnsEmpty: {
+    fontSize: 13,
+    color: '#868E96',
+    paddingVertical: 8,
+  },
+  ruleTxnsList: {
+    gap: 8,
+  },
+  ruleTxnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8F9FA',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+    gap: 8,
+  },
+  ruleTxnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 10,
+  },
+  ruleTxnIcon: {
+    fontSize: 18,
+  },
+  ruleTxnInfo: {
+    flex: 1,
+  },
+  ruleTxnTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#212529',
+  },
+  ruleTxnMeta: {
+    fontSize: 11,
+    color: '#6C757D',
+    marginTop: 2,
+  },
+  ruleTxnRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ruleTxnAmount: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   typeSwitcher: {
     flexDirection: 'row',

@@ -28,6 +28,7 @@ import {
 } from '@/db/repo';
 import { Account, Category, Transaction, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { captureCurrentLocationFast } from '@/services/location';
 import { formatMoney } from '@/utils/format';
 
 type ActiveFieldModal = 'amount' | 'payee' | 'note' | null;
@@ -45,6 +46,7 @@ export default function TransactionDetailScreen() {
   const [dateTimeVisible, setDateTimeVisible] = useState(false);
   const [accountPickerMode, setAccountPickerMode] = useState<AccountPickerMode>(null);
   const [activeField, setActiveField] = useState<ActiveFieldModal>(null);
+  const [locating, setLocating] = useState(false);
 
   const loadTxn = useCallback(() => {
     if (!id) return;
@@ -180,6 +182,28 @@ export default function TransactionDetailScreen() {
       if (applyUpdate({ note: raw.trim() || null })) {
         setActiveField(null);
       }
+    }
+  };
+
+  const handleSetCurrentLocation = async () => {
+    if (!txn || locating) return;
+    setLocating(true);
+    try {
+      const resolved = await captureCurrentLocationFast();
+      if (!resolved) {
+        Alert.alert(
+          'Location Unavailable',
+          'Could not get current GPS coordinates. Check Location permission in Android Settings.'
+        );
+        return;
+      }
+      applyUpdate({
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        locationName: resolved.locationName,
+      });
+    } finally {
+      setLocating(false);
     }
   };
 
@@ -434,10 +458,22 @@ export default function TransactionDetailScreen() {
               </View>
             )}
 
-            {(txn.location_name || hasCoords) ? (
+            {txn.recurring_id && (
               <TouchableOpacity
                 style={styles.detailRow}
-                onPress={() =>
+                onPress={() => router.push('/recurring' as any)}>
+                <Text style={styles.detailLabel}>Schedule</Text>
+                <View style={styles.valueWithChevron}>
+                  <Text style={styles.editableValue}>↻ Recurring rule</Text>
+                  <Text style={styles.rowChevron}>›</Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.detailRow}
+              onPress={() => {
+                if (hasCoords || txn.location_name) {
                   router.push(
                     hasCoords
                       ? ({
@@ -448,17 +484,28 @@ export default function TransactionDetailScreen() {
                           },
                         } as any)
                       : ('/map' as any)
-                  )
-                }>
-                <Text style={styles.detailLabel}>Location</Text>
+                  );
+                } else {
+                  handleSetCurrentLocation();
+                }
+              }}>
+              <Text style={styles.detailLabel}>Location</Text>
+              {hasCoords || txn.location_name ? (
                 <Text style={styles.detailLinkValue}>
                   {txn.location_name ? `${txn.location_name}\n` : ''}
                   {hasCoords
                     ? `${Number(txn.latitude).toFixed(5)}, ${Number(txn.longitude).toFixed(5)} ›`
                     : 'Open Map ›'}
                 </Text>
-              </TouchableOpacity>
-            ) : null}
+              ) : (
+                <View style={styles.valueWithChevron}>
+                  <Text style={styles.placeholderValue}>
+                    {locating ? 'Getting GPS...' : 'Not recorded • Set current'}
+                  </Text>
+                  <Text style={styles.rowChevron}>›</Text>
+                </View>
+              )}
+            </TouchableOpacity>
 
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Unix Time</Text>

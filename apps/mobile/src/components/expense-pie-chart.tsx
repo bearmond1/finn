@@ -1,0 +1,373 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+
+import { formatMoney } from '@/utils/format';
+
+export interface ExpensePieSlice {
+  key: string;
+  name: string;
+  icon: string;
+  color: string;
+  amount: number;
+  percent: number;
+}
+
+interface ExpensePieChartCardProps {
+  slices: ExpensePieSlice[];
+  total: number;
+  currency: string;
+  days?: number;
+  accountLabel?: string;
+}
+
+interface WedgeSpec {
+  id: string;
+  startDeg: number;
+  angleDeg: number;
+  color: string;
+  dimmed: boolean;
+}
+
+const CHART_SIZE = 132;
+const RADIUS = CHART_SIZE / 2;
+const INNER_SIZE = 78;
+
+function PieWedge({ startDeg, angleDeg, color, dimmed }: Omit<WedgeSpec, 'id'>) {
+  const clamped = Math.max(0.5, Math.min(180, angleDeg));
+  return (
+    <View
+      pointerEvents="none"
+      collapsable={false}
+      style={[
+        styles.wedgeLayer,
+        {
+          opacity: dimmed ? 0.35 : 1,
+          transform: [{ rotate: `${startDeg}deg` }],
+        },
+      ]}>
+      <View collapsable={false} style={styles.rightClip}>
+        <View
+          collapsable={false}
+          style={[
+            styles.rotor,
+            {
+              transform: [{ rotate: `${clamped}deg` }],
+            },
+          ]}>
+          <View style={[styles.leftSemiCircle, { backgroundColor: color }]} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function ExpensePieChartCard({
+  slices,
+  total,
+  currency,
+  days = 30,
+  accountLabel,
+}: ExpensePieChartCardProps) {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedKey && !slices.some((s) => s.key === selectedKey)) {
+      setSelectedKey(null);
+    }
+  }, [slices, selectedKey]);
+
+  const selectedSlice = useMemo(
+    () => (selectedKey ? slices.find((s) => s.key === selectedKey) || null : null),
+    [slices, selectedKey]
+  );
+
+  const wedges = useMemo<WedgeSpec[]>(() => {
+    if (slices.length === 0 || total <= 0) return [];
+    const out: WedgeSpec[] = [];
+    let cursor = 0;
+    for (const slice of slices) {
+      const sweep = (slice.amount / total) * 360;
+      if (sweep < 0.4) continue;
+      const dimmed = selectedKey !== null && selectedKey !== slice.key;
+      if (sweep > 180) {
+        out.push({
+          id: `${slice.key}-a`,
+          startDeg: cursor,
+          angleDeg: 180,
+          color: slice.color,
+          dimmed,
+        });
+        out.push({
+          id: `${slice.key}-b`,
+          startDeg: cursor + 179.4,
+          angleDeg: Math.min(180, sweep - 179.4),
+          color: slice.color,
+          dimmed,
+        });
+      } else {
+        out.push({
+          id: slice.key,
+          startDeg: cursor,
+          angleDeg: sweep,
+          color: slice.color,
+          dimmed,
+        });
+      }
+      cursor += sweep;
+    }
+    return out;
+  }, [slices, total, selectedKey]);
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.headerRow}>
+        <Text style={styles.title}>
+          Last {days} Days Expenses{accountLabel ? ` • ${accountLabel}` : ''}
+        </Text>
+        {total > 0 && (
+          <Text style={styles.totalPill}>
+            {currency} {formatMoney(total)}
+          </Text>
+        )}
+      </View>
+
+      {total <= 0 || slices.length === 0 ? (
+        <Text style={styles.emptyText}>No expenses recorded in the last {days} days.</Text>
+      ) : (
+        <View style={styles.bodyRow}>
+          {/* Donut Pie */}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => setSelectedKey(null)}
+            style={styles.chartWrap}>
+            {slices.length === 1 ? (
+              <View style={[styles.fullDisc, { backgroundColor: slices[0].color }]} />
+            ) : (
+              wedges.map((w) => (
+                <PieWedge
+                  key={w.id}
+                  startDeg={w.startDeg}
+                  angleDeg={w.angleDeg}
+                  color={w.color}
+                  dimmed={w.dimmed}
+                />
+              ))
+            )}
+            <View style={styles.innerHole}>
+              {selectedSlice ? (
+                <>
+                  <Text style={styles.holeIcon}>{selectedSlice.icon}</Text>
+                  <Text style={styles.holePct}>{Math.round(selectedSlice.percent)}%</Text>
+                  <Text style={styles.holeAmount} numberOfLines={1}>
+                    {formatMoney(selectedSlice.amount, selectedSlice.amount >= 100 ? 0 : 2)}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.holeCaption}>{days}D TOTAL</Text>
+                  <Text style={styles.holeCurrency}>{currency}</Text>
+                  <Text style={styles.holeTotal} numberOfLines={1}>
+                    {formatMoney(total, total >= 1000 ? 0 : 2)}
+                  </Text>
+                </>
+              )}
+            </View>
+          </TouchableOpacity>
+
+          {/* Interactive Category Legend */}
+          <View style={styles.legendCol}>
+            {slices.map((s) => {
+              const isSelected = selectedKey === s.key;
+              return (
+                <TouchableOpacity
+                  key={s.key}
+                  activeOpacity={0.7}
+                  style={[styles.legendRow, isSelected && styles.legendRowSelected]}
+                  onPress={() => setSelectedKey((prev) => (prev === s.key ? null : s.key))}>
+                  <View style={[styles.colorDot, { backgroundColor: s.color }]} />
+                  <Text style={styles.legendName} numberOfLines={1}>
+                    {s.icon} {s.name}
+                  </Text>
+                  <Text style={styles.legendPct}>{Math.round(s.percent)}%</Text>
+                  <Text style={styles.legendAmt}>
+                    {formatMoney(s.amount, s.amount >= 100 ? 0 : 2)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+    shadowColor: '#000',
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 8,
+  },
+  title: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#495057',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    flexShrink: 1,
+  },
+  totalPill: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#D32F2F',
+  },
+  emptyText: {
+    fontSize: 13,
+    color: '#868E96',
+    paddingVertical: 8,
+  },
+  bodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  chartWrap: {
+    width: CHART_SIZE,
+    height: CHART_SIZE,
+    borderRadius: RADIUS,
+    backgroundColor: '#F1F3F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  fullDisc: {
+    width: CHART_SIZE,
+    height: CHART_SIZE,
+    borderRadius: RADIUS,
+    position: 'absolute',
+  },
+  wedgeLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: CHART_SIZE,
+    height: CHART_SIZE,
+  },
+  rightClip: {
+    position: 'absolute',
+    top: 0,
+    left: RADIUS,
+    width: RADIUS,
+    height: CHART_SIZE,
+    overflow: 'hidden',
+  },
+  rotor: {
+    position: 'absolute',
+    top: 0,
+    left: -RADIUS,
+    width: CHART_SIZE,
+    height: CHART_SIZE,
+  },
+  leftSemiCircle: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: RADIUS,
+    height: CHART_SIZE,
+    borderTopLeftRadius: RADIUS,
+    borderBottomLeftRadius: RADIUS,
+  },
+  innerHole: {
+    width: INNER_SIZE,
+    height: INNER_SIZE,
+    borderRadius: INNER_SIZE / 2,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  holeCaption: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#868E96',
+    letterSpacing: 0.4,
+  },
+  holeCurrency: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#495057',
+    marginTop: 1,
+  },
+  holeTotal: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#212529',
+  },
+  holeIcon: {
+    fontSize: 15,
+  },
+  holePct: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#212529',
+    marginTop: 1,
+  },
+  holeAmount: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#6C757D',
+  },
+  legendCol: {
+    flex: 1,
+    gap: 5,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 3,
+    paddingHorizontal: 5,
+    borderRadius: 8,
+    gap: 6,
+  },
+  legendRowSelected: {
+    backgroundColor: '#F1F3F5',
+  },
+  colorDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  legendName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#212529',
+  },
+  legendPct: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#6C757D',
+    minWidth: 28,
+    textAlign: 'right',
+  },
+  legendAmt: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#495057',
+    minWidth: 42,
+    textAlign: 'right',
+  },
+});

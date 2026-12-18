@@ -34,11 +34,13 @@ import {
   listCategories,
   listTopUsedCategories,
   MIN_LOCATION_GUESS_MATCHES,
+  updateTransaction,
 } from '@/db/repo';
 import { Account, Category, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { isPrefilledZero } from '@/utils/format';
 import {
+  captureCurrentLocationFast,
   getLocationSnapshot,
   NEARBY_RADIUS_METERS,
   refreshLocationAndGuess,
@@ -654,7 +656,7 @@ export default function AddTransactionScreen() {
     const snap = getLocationSnapshot();
 
     try {
-      createTransaction({
+      const created = createTransaction({
         amount,
         type,
         accountId: selectedAccount.id,
@@ -669,6 +671,21 @@ export default function AddTransactionScreen() {
         latitude: snap.latitude,
         longitude: snap.longitude,
       });
+
+      // If GPS fix had not finished before Save, backfill location asynchronously without blocking UI
+      if (snap.latitude === null || snap.longitude === null) {
+        captureCurrentLocationFast()
+          .then((resolved) => {
+            if (resolved) {
+              updateTransaction(created.id, {
+                latitude: resolved.latitude,
+                longitude: resolved.longitude,
+                locationName: resolved.locationName,
+              });
+            }
+          })
+          .catch(() => {});
+      }
 
       resetDraftAfterSave();
       router.replace('/' as any);

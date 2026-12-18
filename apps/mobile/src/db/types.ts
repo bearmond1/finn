@@ -53,6 +53,7 @@ export interface Transaction {
   location_name?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  recurring_id?: string | null;
   created_at: string;
   updated_at: string;
   is_deleted: boolean;

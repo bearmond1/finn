@@ -280,6 +280,9 @@ export async function runSync(force = false): Promise<SyncResult> {
         payee = excluded.payee,
         note = excluded.note,
         tags = excluded.tags,
+        location_name = COALESCE(excluded.location_name, transactions.location_name),
+        latitude = COALESCE(excluded.latitude, transactions.latitude),
+        longitude = COALESCE(excluded.longitude, transactions.longitude),
         updated_at = excluded.updated_at,
         is_deleted = excluded.is_deleted;`,
       [

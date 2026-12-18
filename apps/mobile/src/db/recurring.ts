@@ -479,6 +479,7 @@ function recordTransactionForRule(rule: RecurringTransaction, effectiveDate: str
     payee: rule.payee || null,
     note: rule.note || null,
     tags: ['recurring'],
+    recurringId: rule.id,
   });
 }
 

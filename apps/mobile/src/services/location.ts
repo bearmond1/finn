@@ -101,6 +101,108 @@ export function recomputeLocationGuess(): void {
   }
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(null);
+      });
+  });
+}
+
+async function resolvePlaceName(latitude: number, longitude: number): Promise<{
+  locationName: string | null;
+  isoCountryCode: string | null;
+}> {
+  try {
+    const places = await withTimeout(
+      Location.reverseGeocodeAsync({ latitude, longitude }),
+      3500
+    );
+    if (places && places.length > 0) {
+      return {
+        locationName: formatGeocodePlace(places[0]),
+        isoCountryCode: places[0].isoCountryCode || null,
+      };
+    }
+  } catch {
+    // Offline or geocoder unavailable
+  }
+  return { locationName: null, isoCountryCode: null };
+}
+
+export async function captureCurrentLocationFast(): Promise<{
+  latitude: number;
+  longitude: number;
+  locationName: string | null;
+} | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const existing = await Location.getForegroundPermissionsAsync();
+    let status = existing.status;
+    if (status !== 'granted') {
+      const req = await Location.requestForegroundPermissionsAsync();
+      status = req.status;
+    }
+    if (status !== 'granted') {
+      emit({ permissionStatus: 'denied' });
+      return null;
+    }
+    emit({ permissionStatus: 'granted' });
+
+    // Reuse snapshot if already fresh (< 60s)
+    if (
+      currentSnapshot.latitude !== null &&
+      currentSnapshot.longitude !== null &&
+      currentSnapshot.updatedAt !== null &&
+      Date.now() - currentSnapshot.updatedAt <= 60_000
+    ) {
+      return {
+        latitude: currentSnapshot.latitude,
+        longitude: currentSnapshot.longitude,
+        locationName: currentSnapshot.locationName,
+      };
+    }
+
+    const lastKnown = await Location.getLastKnownPositionAsync({
+      maxAge: 15 * 60 * 1000,
+    }).catch(() => null);
+
+    const balanced = await withTimeout(
+      Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      }),
+      4000
+    );
+
+    const coords = balanced?.coords || lastKnown?.coords;
+    if (!coords) return null;
+
+    applyCoords(coords.latitude, coords.longitude, coords.accuracy ?? null);
+    const geo = await resolvePlaceName(coords.latitude, coords.longitude);
+    if (geo.locationName || geo.isoCountryCode) {
+      emit({
+        locationName: geo.locationName ?? currentSnapshot.locationName,
+        isoCountryCode: geo.isoCountryCode ?? currentSnapshot.isoCountryCode,
+      });
+    }
+    return {
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      locationName: geo.locationName ?? currentSnapshot.locationName,
+    };
+  } catch (e) {
+    console.warn('captureCurrentLocationFast error:', e);
+    return null;
+  }
+}
+
 export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {
   if (refreshInFlight) return refreshInFlight;
 
@@ -125,10 +227,9 @@ export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {
 
       emit({ permissionStatus: 'granted' });
 
-      // Fast initial fix from last known position so UI presets immediately
+      // 1. Immediate fix from last known position (no strict 50m drop that rejects indoor fixes)
       const lastKnown = await Location.getLastKnownPositionAsync({
-        maxAge: 60000,
-        requiredAccuracy: 50,
+        maxAge: 15 * 60 * 1000,
       }).catch(() => null);
 
       if (lastKnown?.coords) {
@@ -139,33 +240,42 @@ export async function refreshLocationAndGuess(): Promise<LocationSnapshot> {
         );
       }
 
-      // High-accuracy fresh fix for 10-20m matching
-      const fresh = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      }).catch(() => null);
+      // 2. Fast balanced fix (~1s even indoors via Wi-Fi/cell + GPS)
+      const balanced = await withTimeout(
+        Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        }),
+        4500
+      );
+      if (balanced?.coords) {
+        applyCoords(
+          balanced.coords.latitude,
+          balanced.coords.longitude,
+          balanced.coords.accuracy ?? null
+        );
+      }
 
-      const coords = fresh?.coords || lastKnown?.coords;
+      // 3. Best-effort high-accuracy upgrade (bounded timeout so it never hangs indoors)
+      const fresh = await withTimeout(
+        Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        }),
+        6000
+      );
+
+      const coords = fresh?.coords || balanced?.coords || lastKnown?.coords;
       if (coords) {
         applyCoords(coords.latitude, coords.longitude, coords.accuracy ?? null);
 
         // Best-effort reverse geocode (never blocks offline)
-        Location.reverseGeocodeAsync({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        })
-          .then((places) => {
-            if (places && places.length > 0) {
-              const formatted = formatGeocodePlace(places[0]);
-              const iso = places[0].isoCountryCode || null;
-              emit({
-                locationName: formatted ?? currentSnapshot.locationName,
-                isoCountryCode: iso ?? currentSnapshot.isoCountryCode,
-              });
-            }
-          })
-          .catch(() => {
-            // Offline or geocoder unavailable; coordinates are still saved
-          });
+        resolvePlaceName(coords.latitude, coords.longitude).then((geo) => {
+          if (geo.locationName || geo.isoCountryCode) {
+            emit({
+              locationName: geo.locationName ?? currentSnapshot.locationName,
+              isoCountryCode: geo.isoCountryCode ?? currentSnapshot.isoCountryCode,
+            });
+          }
+        });
       }
     } catch (e) {
       console.warn('Location refresh error:', e);

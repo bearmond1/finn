@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -16,6 +16,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { CategoryTreeModal } from '@/components/category-tree-modal';
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
+import { ExpensePieChartCard, ExpensePieSlice } from '@/components/expense-pie-chart';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import {
@@ -25,6 +26,7 @@ import {
   dismissAccountBalanceWarning,
   dismissAllPendingSmsSuggestions,
   dismissSmsSuggestion,
+  ExpenseCategoryRow,
   getAccountSmsBinding,
   getBaseCurrency,
   getCurrentDateString,
@@ -32,6 +34,7 @@ import {
   listAccountBalanceWarnings,
   listAccounts,
   listCategories,
+  listExpensesLastNDays,
   listPendingApprovalRecurring,
   listPendingSmsSuggestions,
   listSmsBindings,
@@ -61,11 +64,29 @@ import { formatMoney } from '@/utils/format';
 
 type FeedShiftIntent = { mode: 'alter' | 'keep'; rule: RecurringTransaction } | null;
 
+const INITIAL_RECENT_LIMIT = 10;
+const LOAD_MORE_STEP = 20;
+const PIE_PALETTE = [
+  '#FF6B6B',
+  '#4DABF7',
+  '#FFA94D',
+  '#51CF66',
+  '#9775FA',
+  '#20C997',
+  '#F06595',
+  '#FAB005',
+];
+
 export default function FeedScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
+  const [txnLimit, setTxnLimit] = useState(INITIAL_RECENT_LIMIT);
+  const txnLimitRef = useRef(INITIAL_RECENT_LIMIT);
+  txnLimitRef.current = txnLimit;
+  const [hasMoreTxns, setHasMoreTxns] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [rawExpenses30d, setRawExpenses30d] = useState<ExpenseCategoryRow[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<RecurringTransaction[]>([]);
 
   const [smsBindingsCount, setSmsBindingsCount] = useState(0);
@@ -94,7 +115,11 @@ export default function FeedScreen() {
       const accs = listAccounts();
       setAccounts(accs);
       setCategories(listCategories(false));
-      setTransactions(listTransactions(100, 0, selectedAccountId));
+      const limit = txnLimitRef.current;
+      const fetchedTxns = listTransactions(limit + 1, 0, selectedAccountId);
+      setHasMoreTxns(fetchedTxns.length > limit);
+      setTransactions(fetchedTxns.slice(0, limit));
+      setRawExpenses30d(listExpensesLastNDays(30, selectedAccountId));
 
       const bindings = listSmsBindings();
       setSmsBindingsCount(bindings.length);
@@ -120,6 +145,16 @@ export default function FeedScreen() {
       console.error('Error loading feed data:', e);
     }
   }, [selectedAccountId]);
+
+  useEffect(() => {
+    try {
+      const fetchedTxns = listTransactions(txnLimit + 1, 0, selectedAccountId);
+      setHasMoreTxns(fetchedTxns.length > txnLimit);
+      setTransactions(fetchedTxns.slice(0, txnLimit));
+    } catch (e) {
+      console.error('Error paginating transactions:', e);
+    }
+  }, [txnLimit, selectedAccountId]);
 
   const syncSmsAndReload = useCallback(async () => {
     refreshLocalState();
@@ -179,6 +214,91 @@ export default function FeedScreen() {
       ),
     [accounts, baseCurrency, fxRates]
   );
+
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccountId) || null,
+    [accounts, selectedAccountId]
+  );
+
+  const pieChartData = useMemo(() => {
+    const displayCurrency = selectedAccount ? selectedAccount.currency : baseCurrency;
+    const grouped = new Map<
+      string,
+      { key: string; name: string; icon: string; color: string | null; amount: number }
+    >();
+
+    for (const row of rawExpenses30d) {
+      const converted =
+        row.currency.toUpperCase() === displayCurrency.toUpperCase()
+          ? row.amount
+          : convertToBaseCurrency(row.amount, row.currency, displayCurrency, fxRates);
+      if (!Number.isFinite(converted) || converted <= 0) continue;
+      const key = row.category_id || `name:${row.category_name.toLowerCase()}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.amount += converted;
+      } else {
+        grouped.set(key, {
+          key,
+          name: row.category_name,
+          icon: row.category_icon || '📦',
+          color: row.category_color,
+          amount: converted,
+        });
+      }
+    }
+
+    const sorted = Array.from(grouped.values()).sort((a, b) => b.amount - a.amount);
+    const total = sorted.reduce((sum, item) => sum + item.amount, 0);
+    if (total <= 0) {
+      return { slices: [] as ExpensePieSlice[], total: 0, currency: displayCurrency };
+    }
+
+    const MAX_SLICES = 6;
+    const top = sorted.slice(0, MAX_SLICES);
+    const rest = sorted.slice(MAX_SLICES);
+    if (rest.length > 0) {
+      const otherAmt = rest.reduce((sum, item) => sum + item.amount, 0);
+      top.push({
+        key: '__other_tail__',
+        name: `Other (${rest.length})`,
+        icon: '📦',
+        color: '#ADB5BD',
+        amount: otherAmt,
+      });
+    }
+
+    const usedColors = new Set<string>();
+    let paletteIdx = 0;
+    const slices: ExpensePieSlice[] = top.map((item) => {
+      let color = item.color && /^#[0-9A-Fa-f]{6}$/.test(item.color) ? item.color : null;
+      if (!color || usedColors.has(color.toUpperCase())) {
+        while (
+          paletteIdx < PIE_PALETTE.length &&
+          usedColors.has(PIE_PALETTE[paletteIdx].toUpperCase())
+        ) {
+          paletteIdx += 1;
+        }
+        color = PIE_PALETTE[paletteIdx % PIE_PALETTE.length];
+        paletteIdx += 1;
+      }
+      usedColors.add(color.toUpperCase());
+      return {
+        key: item.key,
+        name: item.name,
+        icon: item.icon,
+        color,
+        amount: Math.round(item.amount * 100) / 100,
+        percent: (item.amount / total) * 100,
+      };
+    });
+
+    return {
+      slices,
+      total: Math.round(total * 100) / 100,
+      currency: displayCurrency,
+    };
+  }, [rawExpenses30d, selectedAccount, baseCurrency, fxRates]);
 
   const openNewTransaction = () => {
     if (selectedAccountId) {
@@ -525,6 +645,15 @@ export default function FeedScreen() {
         )
       )}
 
+      {/* 4. Last 30 Days Expenses Pie Chart by Category */}
+      <ExpensePieChartCard
+        slices={pieChartData.slices}
+        total={pieChartData.total}
+        currency={pieChartData.currency}
+        days={30}
+        accountLabel={selectedAccount ? selectedAccount.name : undefined}
+      />
+
       {/* Section Title for Recent Activity */}
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Recent Activity</Text>
@@ -579,7 +708,10 @@ export default function FeedScreen() {
                 styles.accountChip,
                 selectedAccountId === undefined && styles.accountChipActive,
               ]}
-              onPress={() => setSelectedAccountId(undefined)}>
+              onPress={() => {
+                setSelectedAccountId(undefined);
+                setTxnLimit(INITIAL_RECENT_LIMIT);
+              }}>
               <Text
                 style={[
                   styles.accountChipText,
@@ -596,7 +728,10 @@ export default function FeedScreen() {
                   styles.accountChip,
                   selectedAccountId === a.id && styles.accountChipActive,
                 ]}
-                onPress={() => setSelectedAccountId(a.id)}
+                onPress={() => {
+                  setSelectedAccountId(a.id);
+                  setTxnLimit(INITIAL_RECENT_LIMIT);
+                }}
                 onLongPress={() => router.push(`/account/${a.id}` as any)}>
                 <Text style={styles.accountIcon}>{a.icon || '💳'}</Text>
                 <View>
@@ -680,6 +815,16 @@ export default function FeedScreen() {
                 </TouchableOpacity>
               );
             }}
+            ListFooterComponent={
+              hasMoreTxns ? (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  style={styles.loadMoreTxnsBtn}
+                  onPress={() => setTxnLimit((prev) => prev + LOAD_MORE_STEP)}>
+                  <Text style={styles.loadMoreTxnsText}>Show more transactions</Text>
+                </TouchableOpacity>
+              ) : undefined
+            }
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyIcon}>📝</Text>
@@ -1171,6 +1316,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1D4ED8',
+  },
+  loadMoreTxnsBtn: {
+    marginTop: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DEE2E6',
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  loadMoreTxnsText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#007AFF',
   },
   smsSetupBanner: {
     flexDirection: 'row',

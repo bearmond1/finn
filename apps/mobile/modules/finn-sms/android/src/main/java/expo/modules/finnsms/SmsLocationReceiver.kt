@@ -122,11 +122,11 @@ class SmsLocationReceiver : BroadcastReceiver() {
     val nowMs = System.currentTimeMillis()
     val lastKnown = getBestLastKnownLocation(lm, nowMs)
 
-    // Fast path: already have a fresh, accurate fix (<= 45s old, <= 65m accuracy)
+    // Fast path: already have a fresh, accurate fix (<= 45s old, <= 65m accuracy, allowing small clock skew)
     if (lastKnown != null) {
       val ageMs = nowMs - lastKnown.time
       val accOk = !lastKnown.hasAccuracy() || lastKnown.accuracy <= 65f
-      if (ageMs in 0..45_000L && accOk) {
+      if (kotlin.math.abs(ageMs) <= 45_000L && accOk) {
         return lastKnown
       }
     }
@@ -157,10 +157,10 @@ class SmsLocationReceiver : BroadcastReceiver() {
       }
     }
 
-    // Fallback: accept lastKnown if reasonably recent (<= 20 minutes)
+    // Fallback: accept lastKnown if reasonably recent (<= 30 minutes, allowing small GPS clock skew)
     if (lastKnown != null) {
       val ageMs = nowMs - lastKnown.time
-      if (ageMs in 0..(20L * 60L * 1000L)) {
+      if (ageMs >= -60_000L && ageMs <= 30L * 60L * 1000L) {
         return lastKnown
       }
     }

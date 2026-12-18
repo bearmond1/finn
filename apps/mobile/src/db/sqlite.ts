@@ -97,6 +97,7 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
       location_name    TEXT,
       latitude         REAL,
       longitude        REAL,
+      recurring_id     TEXT,
       created_at       TEXT NOT NULL,
       updated_at       TEXT NOT NULL,
       is_deleted       INTEGER NOT NULL DEFAULT 0,
@@ -104,6 +105,11 @@ function initDatabase(db: SQLite.SQLiteDatabase) {
       FOREIGN KEY (category_id) REFERENCES categories(id)
     );
   `);
+
+  const txnCols = db.getAllSync<{ name: string }>('PRAGMA table_info(transactions);');
+  if (!txnCols.some((c) => c.name === 'recurring_id')) {
+    db.execSync('ALTER TABLE transactions ADD COLUMN recurring_id TEXT;');
+  }
 
   // Recurring transactions table (supports versioned schedule history via series_id + end_date)
   db.execSync(`
