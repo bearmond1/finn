@@ -109,7 +109,10 @@ interface ExpensePieChartCardProps {
   total: number;
   currency: string;
   days?: number;
+  periodLabel?: string;
+  periodShortLabel?: string;
   accountLabel?: string;
+  onOpenSettings?: () => void;
 }
 
 interface WedgeSpec {
@@ -158,9 +161,14 @@ export function ExpensePieChartCard({
   total,
   currency,
   days = 30,
+  periodLabel,
+  periodShortLabel,
   accountLabel,
+  onOpenSettings,
 }: ExpensePieChartCardProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const resolvedPeriodLabel = periodLabel || `Last ${days} Days`;
+  const resolvedShortLabel = periodShortLabel || `${days}D`;
 
   useEffect(() => {
     if (selectedKey && !slices.some((s) => s.key === selectedKey)) {
@@ -214,17 +222,30 @@ export function ExpensePieChartCard({
     <View style={styles.card}>
       <View style={styles.headerRow}>
         <Text style={styles.title}>
-          Last {days} Days Expenses{accountLabel ? ` • ${accountLabel}` : ''}
+          {resolvedPeriodLabel} Expenses{accountLabel ? ` • ${accountLabel}` : ''}
         </Text>
-        {total > 0 && (
-          <Text style={styles.totalPill}>
-            {currency} {formatMoney(total)}
-          </Text>
-        )}
+        <View style={styles.headerRight}>
+          {total > 0 && (
+            <Text style={styles.totalPill}>
+              {currency} {formatMoney(total)}
+            </Text>
+          )}
+          {onOpenSettings ? (
+            <TouchableOpacity
+              style={styles.settingsBtn}
+              activeOpacity={0.7}
+              accessibilityLabel="Widget settings"
+              onPress={onOpenSettings}>
+              <Text style={styles.settingsBtnText}>⚙</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       {total <= 0 || slices.length === 0 ? (
-        <Text style={styles.emptyText}>No expenses recorded in the last {days} days.</Text>
+        <Text style={styles.emptyText}>
+          No expenses recorded in {resolvedPeriodLabel.toLowerCase()}.
+        </Text>
       ) : (
         <View style={styles.bodyRow}>
           {/* Donut Pie */}
@@ -256,7 +277,7 @@ export function ExpensePieChartCard({
                 </>
               ) : (
                 <>
-                  <Text style={styles.holeCaption}>{days}D TOTAL</Text>
+                  <Text style={styles.holeCaption}>{resolvedShortLabel} TOTAL</Text>
                   <Text style={styles.holeCurrency}>{currency}</Text>
                   <Text style={styles.holeTotal} numberOfLines={1}>
                     {formatMoney(total, total >= 1000 ? 0 : 2)}
@@ -312,6 +333,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 10,
     gap: 8,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  settingsBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: '#F1F3F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsBtnText: {
+    fontSize: 14,
+    color: '#495057',
   },
   title: {
     fontSize: 13,

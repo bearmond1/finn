@@ -22,6 +22,37 @@ export interface ExpenseCategoryRow {
   amount: number;
 }
 
+export type TransactionSortOption =
+  | 'date_desc'
+  | 'date_asc'
+  | 'amount_desc'
+  | 'amount_asc'
+  | 'payee_asc';
+
+export interface TransactionQueryFilter {
+  search?: string;
+  accountId?: string;
+  categoryIds?: string[];
+  type?: TransactionType;
+  dateFrom?: string;
+  dateTo?: string;
+  minAmount?: number;
+  maxAmount?: number;
+}
+
+export interface FilteredTransactionsCurrencyTotal {
+  currency: string;
+  income: number;
+  expense: number;
+  transfer: number;
+  count: number;
+}
+
+export interface FilteredTransactionsSummary {
+  totalCount: number;
+  byCurrency: FilteredTransactionsCurrencyTotal[];
+}
+
 interface TransactionDbRow extends Omit<Transaction, 'is_deleted' | 'category_path'> {
   is_deleted: number;
 }
@@ -68,14 +99,152 @@ export function listTransactions(limit = 100, offset = 0, accountId?: string): T
   return db.getAllSync<TransactionDbRow>(sql, params).map(mapTransactionRow);
 }
 
-export function listExpensesLastNDays(days = 30, accountId?: string): ExpenseCategoryRow[] {
-  const db = getDatabase();
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - Math.max(1, days - 1));
-  const cutoffYmd = getCurrentDateString(cutoffDate);
+function buildFilterWhere(filter: TransactionQueryFilter): {
+  whereSql: string;
+  params: SQLiteBindValue[];
+} {
+  const clauses: string[] = ['t.is_deleted = 0'];
+  const params: SQLiteBindValue[] = [];
 
-  let where = "WHERE t.is_deleted = 0 AND t.type = 'expense' AND t.date >= ?";
-  const params: SQLiteBindValue[] = [cutoffYmd];
+  if (filter.accountId) {
+    clauses.push('(t.account_id = ? OR t.to_account_id = ?)');
+    params.push(filter.accountId, filter.accountId);
+  }
+  if (filter.type) {
+    clauses.push('t.type = ?');
+    params.push(filter.type);
+  }
+  if (filter.categoryIds && filter.categoryIds.length > 0) {
+    const placeholders = filter.categoryIds.map(() => '?').join(', ');
+    clauses.push(`t.category_id IN (${placeholders})`);
+    params.push(...filter.categoryIds);
+  }
+  if (filter.dateFrom && isValidYmd(filter.dateFrom)) {
+    clauses.push('t.date >= ?');
+    params.push(filter.dateFrom);
+  }
+  if (filter.dateTo && isValidYmd(filter.dateTo)) {
+    clauses.push('t.date <= ?');
+    params.push(filter.dateTo);
+  }
+  if (filter.minAmount !== undefined && Number.isFinite(filter.minAmount)) {
+    clauses.push('t.amount >= ?');
+    params.push(filter.minAmount);
+  }
+  if (filter.maxAmount !== undefined && Number.isFinite(filter.maxAmount)) {
+    clauses.push('t.amount <= ?');
+    params.push(filter.maxAmount);
+  }
+  if (filter.search && filter.search.trim().length > 0) {
+    const pattern = `%${filter.search.trim().toLowerCase()}%`;
+    clauses.push(
+      `(LOWER(COALESCE(t.payee, '')) LIKE ?
+        OR LOWER(COALESCE(t.note, '')) LIKE ?
+        OR LOWER(COALESCE(c.name, '')) LIKE ?
+        OR LOWER(COALESCE(a.name, '')) LIKE ?
+        OR LOWER(COALESCE(ta.name, '')) LIKE ?
+        OR LOWER(COALESCE(t.location_name, '')) LIKE ?
+        OR LOWER(COALESCE(t.tags, '')) LIKE ?)`
+    );
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+  }
+
+  return {
+    whereSql: `WHERE ${clauses.join(' AND ')}`,
+    params,
+  };
+}
+
+function buildSortOrderBy(sort: TransactionSortOption): string {
+  switch (sort) {
+    case 'date_asc':
+      return 'ORDER BY t.timestamp_unix ASC, t.created_at ASC';
+    case 'amount_desc':
+      return 'ORDER BY t.amount DESC, t.timestamp_unix DESC';
+    case 'amount_asc':
+      return 'ORDER BY t.amount ASC, t.timestamp_unix DESC';
+    case 'payee_asc':
+      return `ORDER BY
+        CASE WHEN TRIM(COALESCE(t.payee, '')) = '' THEN 1 ELSE 0 END ASC,
+        LOWER(COALESCE(t.payee, c.name, '')) ASC,
+        t.timestamp_unix DESC`;
+    case 'date_desc':
+    default:
+      return 'ORDER BY t.timestamp_unix DESC, t.created_at DESC';
+  }
+}
+
+export function queryTransactions(
+  filter: TransactionQueryFilter = {},
+  sort: TransactionSortOption = 'date_desc',
+  limit = 50,
+  offset = 0
+): Transaction[] {
+  const db = getDatabase();
+  const { whereSql, params } = buildFilterWhere(filter);
+  const orderBySql = buildSortOrderBy(sort);
+  const sql = `
+    ${TXN_SELECT_SQL}
+    ${whereSql}
+    ${orderBySql}
+    LIMIT ? OFFSET ?;
+  `;
+  return db
+    .getAllSync<TransactionDbRow>(sql, [...params, limit, offset])
+    .map(mapTransactionRow);
+}
+
+export function summarizeFilteredTransactions(
+  filter: TransactionQueryFilter = {}
+): FilteredTransactionsSummary {
+  const db = getDatabase();
+  const { whereSql, params } = buildFilterWhere(filter);
+  const rows = db.getAllSync<{
+    currency: string;
+    income_sum: number | null;
+    expense_sum: number | null;
+    transfer_sum: number | null;
+    txn_count: number;
+  }>(
+    `SELECT
+       t.currency,
+       SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END) AS income_sum,
+       SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END) AS expense_sum,
+       SUM(CASE WHEN t.type = 'transfer' THEN t.amount ELSE 0 END) AS transfer_sum,
+       COUNT(*) AS txn_count
+     FROM transactions t
+     LEFT JOIN accounts a ON t.account_id = a.id
+     LEFT JOIN accounts ta ON t.to_account_id = ta.id
+     LEFT JOIN categories c ON t.category_id = c.id
+     ${whereSql}
+     GROUP BY t.currency;`,
+    params
+  );
+
+  let totalCount = 0;
+  const byCurrency: FilteredTransactionsCurrencyTotal[] = rows.map((r) => {
+    const count = Number(r.txn_count || 0);
+    totalCount += count;
+    return {
+      currency: String(r.currency),
+      income: Number(r.income_sum || 0),
+      expense: Number(r.expense_sum || 0),
+      transfer: Number(r.transfer_sum || 0),
+      count,
+    };
+  });
+
+  return { totalCount, byCurrency };
+}
+
+export function listExpensesInRange(
+  startYmd: string,
+  endYmd: string,
+  accountId?: string
+): ExpenseCategoryRow[] {
+  const db = getDatabase();
+  let where = "WHERE t.is_deleted = 0 AND t.type = 'expense' AND t.date >= ? AND t.date <= ?";
+  const params: SQLiteBindValue[] = [startYmd, endYmd];
   if (accountId) {
     where += ' AND t.account_id = ?';
     params.push(accountId);
@@ -111,6 +280,13 @@ export function listExpensesLastNDays(days = 30, accountId?: string): ExpenseCat
     currency: String(r.currency),
     amount: Number(r.total_amount || 0),
   }));
+}
+
+export function listExpensesLastNDays(days = 30, accountId?: string): ExpenseCategoryRow[] {
+  const today = new Date();
+  const cutoffDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  cutoffDate.setDate(cutoffDate.getDate() - Math.max(1, days - 1));
+  return listExpensesInRange(getCurrentDateString(cutoffDate), getCurrentDateString(today), accountId);
 }
 
 export function listTransactionsByRecurring(

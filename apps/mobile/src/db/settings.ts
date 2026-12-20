@@ -1,3 +1,9 @@
+import {
+  DEFAULT_WIDGET_PERIOD,
+  sanitizeWidgetPeriod,
+  type WidgetPeriodConfig,
+  type WidgetVisibilityConfig,
+} from './analytics-math';
 import { getDatabase } from './sqlite';
 
 export function getMetaValue(key: string): string | null {
@@ -51,4 +57,41 @@ export function isLocationGuessEnabled(): boolean {
 export function setLocationGuessEnabled(enabled: boolean): boolean {
   setMetaValue('location_guess_enabled', enabled ? 'true' : 'false');
   return enabled;
+}
+
+export function getPieChartPeriod(): WidgetPeriodConfig {
+  const raw = getMetaValue('widget_pie_period');
+  return raw ? sanitizeWidgetPeriod(raw) : DEFAULT_WIDGET_PERIOD;
+}
+
+export function setPieChartPeriod(config: WidgetPeriodConfig): WidgetPeriodConfig {
+  const safe = sanitizeWidgetPeriod(config);
+  setMetaValue('widget_pie_period', JSON.stringify(safe));
+  return safe;
+}
+
+export function getTrendWidgetPeriod(): WidgetPeriodConfig {
+  const raw = getMetaValue('widget_trend_period');
+  return raw ? sanitizeWidgetPeriod(raw) : DEFAULT_WIDGET_PERIOD;
+}
+
+export function setTrendWidgetPeriod(config: WidgetPeriodConfig): WidgetPeriodConfig {
+  const safe = sanitizeWidgetPeriod(config);
+  setMetaValue('widget_trend_period', JSON.stringify(safe));
+  return safe;
+}
+
+export function getWidgetVisibility(): WidgetVisibilityConfig {
+  const pieRaw = getMetaValue('widget_show_pie');
+  const trendRaw = getMetaValue('widget_show_trend');
+  return {
+    showPieChart: pieRaw === null ? true : pieRaw !== 'false' && pieRaw !== '0',
+    showTrend: trendRaw === null ? true : trendRaw !== 'false' && trendRaw !== '0',
+  };
+}
+
+export function setWidgetVisibility(config: WidgetVisibilityConfig): WidgetVisibilityConfig {
+  setMetaValue('widget_show_pie', config.showPieChart ? 'true' : 'false');
+  setMetaValue('widget_show_trend', config.showTrend ? 'true' : 'false');
+  return config;
 }

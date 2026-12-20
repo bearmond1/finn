@@ -20,7 +20,7 @@ import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
 interface CategoryTreeModalProps {
   visible: boolean;
   categories: Category[];
-  type: TransactionType;
+  type: TransactionType | 'all';
   selectedCategoryId?: string | null;
   onSelect: (category: Category) => void;
   onClose: () => void;
@@ -40,7 +40,7 @@ export function CategoryTreeModal({
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
 
   const filtered = useMemo(
-    () => filterCategoriesByType(categories, type),
+    () => (type === 'all' ? categories : filterCategoriesByType(categories, type)),
     [categories, type]
   );
 

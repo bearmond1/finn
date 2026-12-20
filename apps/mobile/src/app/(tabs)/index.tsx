@@ -22,8 +22,10 @@ import {
   ExpensePieChartCard,
 } from '@/components/expense-pie-chart';
 import { AccountSmsChooserModal } from '@/components/feed/account-sms-chooser-modal';
+import { CategoryTrendCard } from '@/components/feed/category-trend-card';
 import { PendingApprovalsSection } from '@/components/feed/pending-approvals-section';
 import { SmsSuggestionsSection } from '@/components/feed/sms-suggestions-section';
+import { WidgetSettingsModal } from '@/components/feed/widget-settings-modal';
 import { ShiftRecurringModal } from '@/components/shift-recurring-modal';
 import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import { TransactionRow } from '@/components/transaction-row';
@@ -31,26 +33,37 @@ import {
   acceptSmsSuggestion,
   applyOneTapBalanceAdjustment,
   approveRecurringOccurrence,
+  buildCategoryTrendComparison,
+  DEFAULT_WIDGET_PERIOD,
   dismissAccountBalanceWarning,
   dismissAllPendingSmsSuggestions,
   dismissSmsSuggestion,
   ExpenseCategoryRow,
   getBaseCurrency,
   getCurrentDateString,
+  getPieChartPeriod,
+  getTrendWidgetPeriod,
+  getWidgetVisibility,
   linkSmsSuggestionToExisting,
   listAccountBalanceWarnings,
   listAccounts,
   listCategories,
-  listExpensesLastNDays,
+  listExpensesInRange,
   listPendingApprovalRecurring,
   listPendingSmsSuggestions,
   listSmsBindings,
   listTransactions,
   processAutoSubmitRecurring,
+  resolvePeriodWindows,
+  setPieChartPeriod,
+  setTrendWidgetPeriod,
+  setWidgetVisibility,
   shiftNextAndAlterSchedule,
   shiftNextAndKeepSchedule,
   skipRecurringOccurrence,
   updateSmsSuggestionCategory,
+  type WidgetPeriodConfig,
+  type WidgetVisibilityConfig,
 } from '@/db/repo';
 import type {
   Account,
@@ -73,20 +86,27 @@ import { formatMoney } from '@/utils/format';
 
 type FeedShiftIntent = { mode: 'alter' | 'keep'; rule: RecurringTransaction } | null;
 
-const INITIAL_RECENT_LIMIT = 10;
-const LOAD_MORE_STEP = 20;
+const RECENT_TXN_LIMIT = 7;
 
 export default function FeedScreen() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
-  const [txnLimit, setTxnLimit] = useState(INITIAL_RECENT_LIMIT);
-  const txnLimitRef = useRef(INITIAL_RECENT_LIMIT);
   const fxReqSeqRef = useRef(0);
 
   const [hasMoreTxns, setHasMoreTxns] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [rawExpenses30d, setRawExpenses30d] = useState<ExpenseCategoryRow[]>([]);
+  const [piePeriod, setPiePeriodState] = useState<WidgetPeriodConfig>(DEFAULT_WIDGET_PERIOD);
+  const [trendPeriod, setTrendPeriodState] = useState<WidgetPeriodConfig>(DEFAULT_WIDGET_PERIOD);
+  const [widgetVisibility, setWidgetVisibilityState] = useState<WidgetVisibilityConfig>({
+    showPieChart: true,
+    showTrend: true,
+  });
+  const [widgetSettingsVisible, setWidgetSettingsVisible] = useState(false);
+
+  const [rawPieExpenses, setRawPieExpenses] = useState<ExpenseCategoryRow[]>([]);
+  const [rawTrendCurrent, setRawTrendCurrent] = useState<ExpenseCategoryRow[]>([]);
+  const [rawTrendPrevious, setRawTrendPrevious] = useState<ExpenseCategoryRow[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<RecurringTransaction[]>([]);
 
   const [bindingsByAccount, setBindingsByAccount] = useState<Record<string, AccountSmsBinding>>({});
@@ -107,10 +127,6 @@ export default function FeedScreen() {
 
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
-  useEffect(() => {
-    txnLimitRef.current = txnLimit;
-  }, [txnLimit]);
-
   const refreshLocalState = useCallback(() => {
     try {
       processAutoSubmitRecurring();
@@ -119,11 +135,26 @@ export default function FeedScreen() {
       const accs = listAccounts();
       setAccounts(accs);
       setCategories(listCategories(false));
-      const limit = txnLimitRef.current;
-      const fetchedTxns = listTransactions(limit + 1, 0, selectedAccountId);
-      setHasMoreTxns(fetchedTxns.length > limit);
-      setTransactions(fetchedTxns.slice(0, limit));
-      setRawExpenses30d(listExpensesLastNDays(30, selectedAccountId));
+      const fetchedTxns = listTransactions(RECENT_TXN_LIMIT + 1, 0, selectedAccountId);
+      setHasMoreTxns(fetchedTxns.length > RECENT_TXN_LIMIT);
+      setTransactions(fetchedTxns.slice(0, RECENT_TXN_LIMIT));
+
+      const nextPiePeriod = getPieChartPeriod();
+      const nextTrendPeriod = getTrendWidgetPeriod();
+      const nextVisibility = getWidgetVisibility();
+      setPiePeriodState(nextPiePeriod);
+      setTrendPeriodState(nextTrendPeriod);
+      setWidgetVisibilityState(nextVisibility);
+
+      const pieWin = resolvePeriodWindows(nextPiePeriod);
+      const trendWin = resolvePeriodWindows(nextTrendPeriod);
+      setRawPieExpenses(listExpensesInRange(pieWin.currentStart, pieWin.currentEnd, selectedAccountId));
+      setRawTrendCurrent(
+        listExpensesInRange(trendWin.currentStart, trendWin.currentEnd, selectedAccountId)
+      );
+      setRawTrendPrevious(
+        listExpensesInRange(trendWin.previousStart, trendWin.previousEnd, selectedAccountId)
+      );
 
       const bindingMap: Record<string, AccountSmsBinding> = {};
       for (const b of listSmsBindings()) {
@@ -157,16 +188,6 @@ export default function FeedScreen() {
       console.error('Error loading feed data:', e);
     }
   }, [selectedAccountId]);
-
-  useEffect(() => {
-    try {
-      const fetchedTxns = listTransactions(txnLimit + 1, 0, selectedAccountId);
-      setHasMoreTxns(fetchedTxns.length > txnLimit);
-      setTransactions(fetchedTxns.slice(0, txnLimit));
-    } catch (e) {
-      console.error('Error paginating transactions:', e);
-    }
-  }, [txnLimit, selectedAccountId]);
 
   const syncSmsAndReload = useCallback(async () => {
     refreshLocalState();
@@ -243,14 +264,47 @@ export default function FeedScreen() {
     [accounts, selectedAccountId]
   );
 
+  const pieWindow = useMemo(() => resolvePeriodWindows(piePeriod), [piePeriod]);
+  const trendWindow = useMemo(() => resolvePeriodWindows(trendPeriod), [trendPeriod]);
+
+  const displayCurrency = selectedAccount ? selectedAccount.currency : baseCurrency;
+
   const pieChartData = useMemo(
+    () => buildExpensePieSlices(rawPieExpenses, displayCurrency, fxRates),
+    [rawPieExpenses, displayCurrency, fxRates]
+  );
+
+  const trendData = useMemo(
     () =>
-      buildExpensePieSlices(
-        rawExpenses30d,
-        selectedAccount ? selectedAccount.currency : baseCurrency,
-        fxRates
-      ),
-    [rawExpenses30d, selectedAccount, baseCurrency, fxRates]
+      buildCategoryTrendComparison(rawTrendCurrent, rawTrendPrevious, displayCurrency, fxRates),
+    [rawTrendCurrent, rawTrendPrevious, displayCurrency, fxRates]
+  );
+
+  const openAllTransactions = useCallback(
+    (extra?: { categoryId?: string; dateFrom?: string; dateTo?: string; type?: string }) => {
+      const params: Record<string, string> = {};
+      if (selectedAccountId) params.accountId = selectedAccountId;
+      if (extra?.categoryId) params.categoryId = extra.categoryId;
+      if (extra?.dateFrom) params.dateFrom = extra.dateFrom;
+      if (extra?.dateTo) params.dateTo = extra.dateTo;
+      if (extra?.type) params.type = extra.type;
+      router.push({ pathname: '/transactions', params });
+    },
+    [selectedAccountId]
+  );
+
+  const handleSaveWidgetSettings = useCallback(
+    (next: {
+      piePeriod: WidgetPeriodConfig;
+      trendPeriod: WidgetPeriodConfig;
+      visibility: WidgetVisibilityConfig;
+    }) => {
+      setPieChartPeriod(next.piePeriod);
+      setTrendWidgetPeriod(next.trendPeriod);
+      setWidgetVisibility(next.visibility);
+      refreshLocalState();
+    },
+    [refreshLocalState]
   );
 
   const openNewTransaction = useCallback(() => {
@@ -386,24 +440,52 @@ export default function FeedScreen() {
           onOpenBindFlow={handleOpenBindFlow}
         />
 
-        <ExpensePieChartCard
-          slices={pieChartData.slices}
-          total={pieChartData.total}
-          currency={pieChartData.currency}
-          days={30}
-          accountLabel={selectedAccount ? selectedAccount.name : undefined}
-        />
+        {widgetVisibility.showPieChart ? (
+          <ExpensePieChartCard
+            slices={pieChartData.slices}
+            total={pieChartData.total}
+            currency={pieChartData.currency}
+            days={pieWindow.dayCount}
+            periodLabel={pieWindow.label}
+            periodShortLabel={pieWindow.shortLabel}
+            accountLabel={selectedAccount ? selectedAccount.name : undefined}
+            onOpenSettings={() => setWidgetSettingsVisible(true)}
+          />
+        ) : null}
+
+        {widgetVisibility.showTrend ? (
+          <CategoryTrendCard
+            trend={trendData}
+            periodLabel={trendWindow.label}
+            previousLabel={trendWindow.previousLabel}
+            accountLabel={selectedAccount ? selectedAccount.name : undefined}
+            onOpenSettings={() => setWidgetSettingsVisible(true)}
+            onSelectCategory={(catId) =>
+              openAllTransactions({
+                categoryId: catId,
+                dateFrom: trendWindow.currentStart,
+                dateTo: trendWindow.currentEnd,
+                type: 'expense',
+              })
+            }
+          />
+        ) : null}
 
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Recent Activity</Text>
-          {selectedAccountId ? (
-            <Pressable
-              onPress={() =>
-                router.push({ pathname: '/account/[id]', params: { id: selectedAccountId } })
-              }>
-              <Text style={styles.accountDetailLink}>Account details ›</Text>
+          <View style={styles.sectionHeaderRight}>
+            {selectedAccountId ? (
+              <Pressable
+                onPress={() =>
+                  router.push({ pathname: '/account/[id]', params: { id: selectedAccountId } })
+                }>
+                <Text style={styles.accountDetailLink}>Account ›</Text>
+              </Pressable>
+            ) : null}
+            <Pressable onPress={() => openAllTransactions()}>
+              <Text style={styles.accountDetailLink}>All ›</Text>
             </Pressable>
-          ) : null}
+          </View>
         </View>
       </View>
     ),
@@ -416,8 +498,10 @@ export default function FeedScreen() {
       handleLinkDuplicateSms,
       handleOpenBindFlow,
       handleSkipRecurring,
+      openAllTransactions,
       pendingApprovals,
       pieChartData,
+      pieWindow,
       refreshLocalState,
       selectedAccount,
       selectedAccountId,
@@ -426,6 +510,9 @@ export default function FeedScreen() {
       smsSuggestions,
       syncSmsAndReload,
       todayStr,
+      trendData,
+      trendWindow,
+      widgetVisibility,
     ]
   );
 
@@ -449,6 +536,12 @@ export default function FeedScreen() {
               <Pressable style={styles.recurringPill} onPress={() => router.push('/recurring')}>
                 <Text style={styles.recurringPillText}>↻ Recurring</Text>
               </Pressable>
+              <Pressable
+                style={styles.widgetSettingsPill}
+                accessibilityLabel="Widget settings"
+                onPress={() => setWidgetSettingsVisible(true)}>
+                <Text style={styles.widgetSettingsPillText}>⚙</Text>
+              </Pressable>
             </View>
           </View>
           <Text style={styles.headerAmount}>
@@ -468,7 +561,6 @@ export default function FeedScreen() {
               ]}
               onPress={() => {
                 setSelectedAccountId(undefined);
-                setTxnLimit(INITIAL_RECENT_LIMIT);
               }}>
               <Text
                 style={[
@@ -485,7 +577,6 @@ export default function FeedScreen() {
                 style={[styles.accountChip, selectedAccountId === a.id && styles.accountChipActive]}
                 onPress={() => {
                   setSelectedAccountId(a.id);
-                  setTxnLimit(INITIAL_RECENT_LIMIT);
                 }}
                 onLongPress={() =>
                   router.push({ pathname: '/account/[id]', params: { id: a.id } })
@@ -531,8 +622,8 @@ export default function FeedScreen() {
               hasMoreTxns ? (
                 <Pressable
                   style={styles.loadMoreTxnsBtn}
-                  onPress={() => setTxnLimit((prev) => prev + LOAD_MORE_STEP)}>
-                  <Text style={styles.loadMoreTxnsText}>Show more transactions</Text>
+                  onPress={() => openAllTransactions()}>
+                  <Text style={styles.loadMoreTxnsText}>Show more transactions ›</Text>
                 </Pressable>
               ) : undefined
             }
@@ -556,6 +647,15 @@ export default function FeedScreen() {
           <Text style={styles.fabIcon}>+</Text>
         </Pressable>
       </View>
+
+      <WidgetSettingsModal
+        visible={widgetSettingsVisible}
+        piePeriod={piePeriod}
+        trendPeriod={trendPeriod}
+        visibility={widgetVisibility}
+        onSave={handleSaveWidgetSettings}
+        onClose={() => setWidgetSettingsVisible(false)}
+      />
 
       <AccountSmsChooserModal
         visible={accountChooserVisible}
@@ -695,6 +795,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#495057',
   },
+  widgetSettingsPill: {
+    backgroundColor: '#F1F3F5',
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 12,
+  },
+  widgetSettingsPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#495057',
+  },
   headerAmount: {
     fontSize: 30,
     fontWeight: '800',
@@ -752,8 +863,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    marginTop: 14,
     marginBottom: 10,
+  },
+  sectionHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
   sectionTitle: {
     fontSize: 15,

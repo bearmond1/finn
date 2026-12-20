@@ -19,6 +19,9 @@ export {
 
 export {
   listTransactions,
+  queryTransactions,
+  summarizeFilteredTransactions,
+  listExpensesInRange,
   listExpensesLastNDays,
   listTransactionsByRecurring,
   getTransaction,
@@ -26,7 +29,27 @@ export {
   updateTransaction,
   deleteTransaction,
   type ExpenseCategoryRow,
+  type TransactionSortOption,
+  type TransactionQueryFilter,
+  type FilteredTransactionsCurrencyTotal,
+  type FilteredTransactionsSummary,
 } from './transactions';
+
+export {
+  DEFAULT_WIDGET_PERIOD,
+  sanitizeWidgetPeriod,
+  resolvePeriodWindows,
+  buildCategoryTrendComparison,
+  expandCategoryWithDescendants,
+  formatDeltaBadge,
+  formatCompactSignedDelta,
+  type WidgetPeriodPreset,
+  type WidgetPeriodConfig,
+  type WidgetVisibilityConfig,
+  type PeriodDateWindows,
+  type CategoryTrendItem,
+  type CategoryTrendSummary,
+} from './analytics-math';
 
 export {
   getFirstAccountCurrency,
@@ -35,6 +58,12 @@ export {
   setBaseCurrency,
   isLocationGuessEnabled,
   setLocationGuessEnabled,
+  getPieChartPeriod,
+  setPieChartPeriod,
+  getTrendWidgetPeriod,
+  setTrendWidgetPeriod,
+  getWidgetVisibility,
+  setWidgetVisibility,
 } from './settings';
 
 export {
