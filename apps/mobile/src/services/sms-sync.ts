@@ -299,12 +299,20 @@ async function syncSingleAccountBinding(accountId: string): Promise<number> {
         item.resolvedAmount,
         item.parsed.merchant,
         item.parsed.kind,
-        activeCategories
+        activeCategories,
+        {
+          date: txnDate,
+          time: localDt.time,
+          smsDateMs: item.msg.dateMs,
+          latitude: smsLoc?.latitude ?? null,
+          longitude: smsLoc?.longitude ?? null,
+        }
       );
 
       const newSuggestionId = upsertSmsSuggestion({
         ...basePayload,
         categoryId,
+        predictedCategoryId: categoryId,
         status: 'pending',
         duplicateOfTxnId: mediumMatch ? mediumMatch.id : null,
         locationName: smsLoc?.locationName ?? null,

@@ -1,6 +1,21 @@
 import { getDatabase } from './sqlite';
-import { TransactionType } from './types';
+import { Account, Category, TransactionType } from './types';
 import { boundingBoxForRadius, haversineMeters } from '@/utils/geo';
+import { getCurrentDateString, getCurrentTimeString } from '@/utils/datetime';
+import { listRecentPredictionCorrections } from './prediction-telemetry';
+import {
+  predictManualTransactionMath,
+  scoreSmsCategoryMath,
+  type ManualPredictionResult,
+  type SmsCategoryScoringResult,
+} from './prediction-scoring-math';
+import type {
+  AmountPill,
+  CalendarFeatures,
+  ExplicitRecurringRuleInput,
+  RecurringPatternMatch,
+  ScoringHistoryTxn,
+} from './prediction-features';
 import {
   MIN_LOCATION_GUESS_MATCHES,
   pickTypicalId,
@@ -18,6 +33,11 @@ export {
   type AccountGuess,
   type AmountGuess,
   type SpendingPlacePin,
+  type AmountPill,
+  type CalendarFeatures,
+  type RecurringPatternMatch,
+  type ManualPredictionResult,
+  type SmsCategoryScoringResult,
 };
 
 interface NearbyTxnRow {
@@ -340,4 +360,159 @@ export function listSpendingPlacesNear(
   );
 
   return clusterSpendingPlaces(withinRadius, 25);
+}
+
+interface RawHistoryRow {
+  id: string;
+  account_id: string;
+  type: TransactionType;
+  amount: number;
+  category_id: string | null;
+  category_name: string | null;
+  date: string;
+  time: string | null;
+  timestamp_unix: number;
+  payee: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+interface RawRecurringRow {
+  id: string;
+  account_id: string;
+  type: TransactionType;
+  amount: number;
+  category_id: string | null;
+  payee: string | null;
+  frequency: string;
+  anchor_date: string;
+  next_due_date: string;
+  next_override_date: string | null;
+  active: number;
+}
+
+function loadScoringContext(historyLimit = 500): {
+  history: ScoringHistoryTxn[];
+  explicitRecurring: ExplicitRecurringRuleInput[];
+} {
+  const db = getDatabase();
+  const rows = db.getAllSync<RawHistoryRow>(
+    `SELECT
+       t.id,
+       t.account_id,
+       t.type,
+       t.amount,
+       t.category_id,
+       c.name as category_name,
+       t.date,
+       t.time,
+       t.timestamp_unix,
+       t.payee,
+       t.latitude,
+       t.longitude
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+     ORDER BY t.timestamp_unix DESC
+     LIMIT ?;`,
+    [historyLimit]
+  );
+
+  const history: ScoringHistoryTxn[] = rows.map((r) => ({
+    id: String(r.id),
+    account_id: String(r.account_id),
+    type: r.type,
+    amount: Number(r.amount),
+    category_id: r.category_id ? String(r.category_id) : null,
+    category_name: r.category_name ? String(r.category_name) : null,
+    date: String(r.date),
+    time: r.time ? String(r.time) : null,
+    timestamp_unix: Number(r.timestamp_unix),
+    payee: r.payee ? String(r.payee) : null,
+    latitude: r.latitude != null ? Number(r.latitude) : null,
+    longitude: r.longitude != null ? Number(r.longitude) : null,
+  }));
+
+  const recRows = db.getAllSync<RawRecurringRow>(
+    `SELECT id, account_id, type, amount, category_id, payee,
+            frequency, anchor_date, next_due_date, next_override_date, active
+     FROM recurring_transactions
+     WHERE active = 1;`
+  );
+
+  const explicitRecurring: ExplicitRecurringRuleInput[] = recRows.map((r) => ({
+    id: String(r.id),
+    account_id: String(r.account_id),
+    type: r.type,
+    amount: Number(r.amount),
+    category_id: r.category_id ? String(r.category_id) : null,
+    payee: r.payee ? String(r.payee) : null,
+    frequency: String(r.frequency),
+    anchor_date: String(r.anchor_date),
+    effective_next_date: String(r.next_override_date || r.next_due_date),
+    active: Boolean(r.active),
+  }));
+
+  return { history, explicitRecurring };
+}
+
+export function predictManualTransaction(opts: {
+  accounts: Account[];
+  categories: Category[];
+  latitude: number | null;
+  longitude: number | null;
+  locationGuessEnabled: boolean;
+  lockedAccountId?: string | null;
+  lockedType?: TransactionType | null;
+  typedAmount?: number | null;
+  dateYmd?: string;
+  timeStr?: string;
+}): ManualPredictionResult {
+  const { history, explicitRecurring } = loadScoringContext(500);
+  const corrections = listRecentPredictionCorrections(300);
+  const nowDateYmd = opts.dateYmd || getCurrentDateString();
+  const nowTimeStr = opts.timeStr || getCurrentTimeString();
+  const nowEpochSec = Math.floor(Date.now() / 1000);
+
+  return predictManualTransactionMath({
+    accounts: opts.accounts,
+    categories: opts.categories,
+    history,
+    explicitRecurring,
+    corrections,
+    nowDateYmd,
+    nowTimeStr,
+    nowEpochSec,
+    latitude: opts.latitude,
+    longitude: opts.longitude,
+    locationGuessEnabled: opts.locationGuessEnabled,
+    lockedAccountId: opts.lockedAccountId,
+    lockedType: opts.lockedType,
+    typedAmount: opts.typedAmount,
+  });
+}
+
+export function scoreSmsCategory(opts: {
+  accountId: string;
+  type: TransactionType;
+  amount: number;
+  merchant: string | null;
+  kind: string;
+  dateYmd: string;
+  timeStr: string;
+  smsEpochSec: number;
+  latitude: number | null;
+  longitude: number | null;
+  categories: Category[];
+  keywordCategoryId?: string | null;
+}): SmsCategoryScoringResult {
+  const { history, explicitRecurring } = loadScoringContext(600);
+  const corrections = listRecentPredictionCorrections(300);
+
+  return scoreSmsCategoryMath({
+    ...opts,
+    history,
+    explicitRecurring,
+    corrections,
+  });
 }

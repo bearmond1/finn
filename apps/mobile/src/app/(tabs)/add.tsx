@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
+import { AmountPillsRow } from '@/components/add/amount-pills-row';
 import { LiveTimestampBadge } from '@/components/add/live-timestamp-badge';
 import { SwipeAmountCard } from '@/components/add/swipe-amount-card';
 import { CategoryTreeModal } from '@/components/category-tree-modal';
@@ -230,6 +231,13 @@ export default function AddTransactionScreen() {
             swipeX={swipeX}
             swipeReady={swipeReady}
             amountInputRef={amountInputRef}
+          />
+
+          <AmountPillsRow
+            pills={draft.amountPills}
+            currency={draft.selectedAccount?.currency || ''}
+            activeAmount={draft.parsedAmount}
+            onPick={draft.handlePickAmountPill}
           />
 
           <View style={styles.section}>

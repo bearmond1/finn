@@ -10,7 +10,12 @@ import {
 import { filterCategoriesByType, getDefaultCategory, listCategoriesRaw } from './categories';
 import { getAccount } from './accounts';
 import { createTransaction, deleteTransaction } from './transactions';
-import { guessCategoryByAmount } from './predictions';
+import { scoreSmsCategory } from './predictions';
+import {
+  linkSmsCorrectionTransaction,
+  upsertSmsCategoryCorrection,
+} from './prediction-telemetry';
+import { getCurrentDateString, getCurrentTimeString } from '@/utils/datetime';
 
 export interface AccountTransactionStats {
   count: number;
@@ -271,34 +276,27 @@ const KEYWORD_RULES: Array<{ pattern: RegExp; targets: string[] }> = [
   },
 ];
 
+export interface SmsCategoryGuessContext {
+  date?: string;
+  time?: string;
+  smsDateMs?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
 export function guessCategoryForSms(
   accountId: string,
   type: TransactionType,
   amount: number,
   merchant: string | null,
   kind: string,
-  cachedCategories?: Category[]
+  cachedCategories?: Category[],
+  context?: SmsCategoryGuessContext
 ): string | null {
   if (type === 'transfer') return null;
-  const db = getDatabase();
   const allCats = cachedCategories ?? listCategoriesRaw(false);
   const validCats = filterCategoriesByType(allCats, type);
-  const validIds = new Set(validCats.map((c) => c.id));
 
-  // 1. Historical exact payee match
-  if (merchant) {
-    const past = db.getFirstSync<{ category_id: string }>(
-      `SELECT category_id FROM transactions
-       WHERE is_deleted = 0 AND type = ? AND LOWER(TRIM(payee)) = LOWER(TRIM(?)) AND category_id IS NOT NULL
-       ORDER BY timestamp_unix DESC LIMIT 1;`,
-      [type, merchant]
-    );
-    if (past?.category_id && validIds.has(past.category_id)) {
-      return past.category_id;
-    }
-  }
-
-  // 2. Kind / merchant keyword match
   const findByNames = (names: string[]): Category | undefined => {
     for (const target of names) {
       const hit = validCats.find((c) => c.name.trim().toLowerCase() === target);
@@ -311,31 +309,45 @@ export function guessCategoryForSms(
     return undefined;
   };
 
+  // Resolve keyword / bank event-kind prior for SMS scoring pipeline
+  let keywordCategoryId: string | null = null;
   if (type === 'income') {
     if (kind === 'interest_income') {
-      const hit = findByNames(['interest & yield', 'investments & dividends']);
-      if (hit) return hit.id;
-    }
-    if (kind === 'refund') {
-      const hit = findByNames(['refunds & reimbursements', 'other income']);
-      if (hit) return hit.id;
+      keywordCategoryId = findByNames(['interest & yield', 'investments & dividends'])?.id ?? null;
+    } else if (kind === 'refund') {
+      keywordCategoryId = findByNames(['refunds & reimbursements', 'other income'])?.id ?? null;
     }
   } else if (merchant) {
     for (const rule of KEYWORD_RULES) {
       if (rule.pattern.test(merchant)) {
-        const hit = findByNames(rule.targets);
-        if (hit) return hit.id;
+        keywordCategoryId = findByNames(rule.targets)?.id ?? null;
+        if (keywordCategoryId) break;
       }
     }
   }
 
-  // 3. Account + amount history match
-  const amtGuess = guessCategoryByAmount(accountId, amount, type);
-  if (amtGuess.categoryId && validIds.has(amtGuess.categoryId)) {
-    return amtGuess.categoryId;
+  const scored = scoreSmsCategory({
+    accountId,
+    type,
+    amount,
+    merchant,
+    kind,
+    dateYmd: context?.date || getCurrentDateString(),
+    timeStr: context?.time || getCurrentTimeString(),
+    smsEpochSec: context?.smsDateMs
+      ? Math.floor(context.smsDateMs / 1000)
+      : Math.floor(Date.now() / 1000),
+    latitude: context?.latitude ?? null,
+    longitude: context?.longitude ?? null,
+    categories: allCats,
+    keywordCategoryId,
+  });
+
+  if (scored.categoryId) {
+    return scored.categoryId;
   }
 
-  // 4. Default category for type
+  // Fallback to default category for type
   return getDefaultCategory(type)?.id || validCats[0]?.id || null;
 }
 
@@ -354,6 +366,7 @@ export interface UpsertSmsSuggestionInput {
   merchant?: string | null;
   merchantRaw?: string | null;
   categoryId?: string | null;
+  predictedCategoryId?: string | null;
   remainingBalance?: number | null;
   balanceCurrency?: string | null;
   note?: string | null;
@@ -381,10 +394,10 @@ export function upsertSmsSuggestion(data: UpsertSmsSuggestionInput): string | nu
     `INSERT OR IGNORE INTO sms_suggestions (
       id, sms_id, account_id, sender_address, sms_date_ms, date, time,
       type, amount, currency, original_amount, original_currency,
-      merchant, merchant_raw, category_id, remaining_balance, balance_currency,
+      merchant, merchant_raw, category_id, predicted_category_id, remaining_balance, balance_currency,
       note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id,
       location_name, latitude, longitude, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
       id,
       data.smsId,
@@ -401,6 +414,7 @@ export function upsertSmsSuggestion(data: UpsertSmsSuggestionInput): string | nu
       data.merchant ?? null,
       data.merchantRaw ?? null,
       data.categoryId ?? null,
+      data.predictedCategoryId ?? data.categoryId ?? null,
       data.remainingBalance ?? null,
       data.balanceCurrency ?? null,
       data.note ?? null,
@@ -503,11 +517,41 @@ export function markSmsReversed(
 
 export function updateSmsSuggestionCategory(id: string, categoryId: string): void {
   const db = getDatabase();
-  db.runSync('UPDATE sms_suggestions SET category_id = ?, updated_at = ? WHERE id = ?;', [
-    categoryId,
-    new Date().toISOString(),
-    id,
-  ]);
+  db.withTransactionSync(() => {
+    const existing = db.getFirstSync<{
+      account_id: string;
+      type: TransactionType;
+      amount: number;
+      merchant: string | null;
+      category_id: string | null;
+      predicted_category_id: string | null;
+      latitude: number | null;
+    }>(
+      'SELECT account_id, type, amount, merchant, category_id, predicted_category_id, latitude FROM sms_suggestions WHERE id = ?;',
+      [id]
+    );
+
+    db.runSync(
+      'UPDATE sms_suggestions SET category_id = ?, predicted_category_id = COALESCE(predicted_category_id, category_id), updated_at = ? WHERE id = ?;',
+      [categoryId, new Date().toISOString(), id]
+    );
+
+    if (existing) {
+      const originalPredicted = existing.predicted_category_id ?? existing.category_id;
+      upsertSmsCategoryCorrection({
+        smsSuggestionId: id,
+        predictedCategoryId: originalPredicted,
+        correctedCategoryId: categoryId,
+        context: {
+          accountId: existing.account_id,
+          type: existing.type,
+          amount: Number(existing.amount),
+          merchant: existing.merchant,
+          hasLocation: existing.latitude != null,
+        },
+      });
+    }
+  });
 }
 
 export function acceptSmsSuggestion(id: string): Transaction {
@@ -557,6 +601,7 @@ export function acceptSmsSuggestion(id: string): Transaction {
       "UPDATE sms_suggestions SET status = 'accepted', transaction_id = ?, updated_at = ? WHERE id = ?;",
       [txn.id, new Date().toISOString(), id]
     );
+    linkSmsCorrectionTransaction(id, txn.id);
   });
 
   return txn;

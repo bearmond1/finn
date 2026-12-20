@@ -133,6 +133,7 @@ export interface SmsSuggestion {
   merchant?: string | null;
   merchant_raw?: string | null;
   category_id?: string | null;
+  predicted_category_id?: string | null;
   remaining_balance?: number | null;
   balance_currency?: string | null;
   note?: string | null;
@@ -168,6 +169,21 @@ export interface AccountBalanceWarning {
   pending_delta?: number; // net delta of pending SMS suggestions accounted for
   sms_date_ms: number;
   sender_address: string;
+}
+
+export type PredictionCorrectionSource = 'manual_add' | 'sms_suggestion';
+export type PredictionCorrectionField = 'account' | 'type' | 'category' | 'amount';
+
+export interface PredictionCorrection {
+  id: string;
+  source: PredictionCorrectionSource;
+  field: PredictionCorrectionField;
+  predicted_value: string | null;
+  corrected_value: string | null;
+  context_json: string | null;
+  transaction_id: string | null;
+  sms_suggestion_id: string | null;
+  created_at: string;
 }
 
 export interface SyncMeta {

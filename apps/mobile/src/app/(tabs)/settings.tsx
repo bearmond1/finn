@@ -19,11 +19,13 @@ import { CloudSyncCards } from '@/components/settings/cloud-sync-cards';
 import { CURRENCY_BY_CODE } from '@/constants/currencies';
 import {
   getBaseCurrency,
+  getPredictionCorrectionStats,
   getSavedBaseCurrency,
   isLocationGuessEnabled,
   listAccounts,
   setBaseCurrency,
   setLocationGuessEnabled,
+  type PredictionCorrectionStats,
 } from '@/db/repo';
 import type { SyncMeta } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -51,6 +53,7 @@ export default function SettingsScreen() {
   const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
   const [fxRefreshing, setFxRefreshing] = useState(false);
+  const [correctionStats, setCorrectionStats] = useState<PredictionCorrectionStats | null>(null);
 
   const loadAll = useCallback(() => {
     const m = getSyncMeta();
@@ -67,6 +70,7 @@ export default function SettingsScreen() {
 
     const cached = getCachedOrFallbackRates(currentBase);
     setFxUpdatedAt(cached.updatedAt);
+    setCorrectionStats(getPredictionCorrectionStats());
   }, []);
 
   useFocusEffect(
@@ -242,6 +246,17 @@ export default function SettingsScreen() {
                 )}
               </View>
             ) : null}
+
+            <View style={styles.bgLocRow}>
+              <View style={styles.toggleTextCol}>
+                <Text style={styles.bgLocTitle}>Prediction Corrections Logged</Text>
+                <Text style={styles.toggleSubtitle}>
+                  {correctionStats && correctionStats.total > 0
+                    ? `${correctionStats.total} total (Manual: ${correctionStats.bySource.manual_add} • SMS: ${correctionStats.bySource.sms_suggestion}) — Acc: ${correctionStats.byField.account}, Type: ${correctionStats.byField.type}, Cat: ${correctionStats.byField.category}, Amt: ${correctionStats.byField.amount}`
+                    : 'No corrections recorded yet — overrides to auto-suggested values are tracked locally to improve future predictions.'}
+                </Text>
+              </View>
+            </View>
           </View>
 
           <CloudSyncCards

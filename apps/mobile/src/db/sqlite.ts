@@ -190,6 +190,7 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
       merchant            TEXT,
       merchant_raw        TEXT,
       category_id         TEXT,
+      predicted_category_id TEXT,
       remaining_balance   REAL,
       balance_currency    TEXT,
       note                TEXT,
@@ -221,6 +222,24 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
   if (!smsCols.some((c) => c.name === 'longitude')) {
     db.execSync('ALTER TABLE sms_suggestions ADD COLUMN longitude REAL;');
   }
+  if (!smsCols.some((c) => c.name === 'predicted_category_id')) {
+    db.execSync('ALTER TABLE sms_suggestions ADD COLUMN predicted_category_id TEXT;');
+  }
+
+  // Telemetry table recording when users correct auto-suggested values
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS prediction_corrections (
+      id                TEXT PRIMARY KEY,
+      source            TEXT NOT NULL,
+      field             TEXT NOT NULL,
+      predicted_value   TEXT,
+      corrected_value   TEXT,
+      context_json      TEXT,
+      transaction_id    TEXT,
+      sms_suggestion_id TEXT,
+      created_at        TEXT NOT NULL
+    );
+  `);
 
   // Sync metadata table
   db.execSync(`
@@ -260,6 +279,10 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
       ON sms_suggestions(account_id, transaction_id) WHERE transaction_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_categories_arch_parent
       ON categories(archived, parent_id);
+    CREATE INDEX IF NOT EXISTS idx_pred_corr_source_field_ts
+      ON prediction_corrections(source, field, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_pred_corr_sms
+      ON prediction_corrections(sms_suggestion_id) WHERE sms_suggestion_id IS NOT NULL;
   `);
 }
 

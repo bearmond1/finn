@@ -43,11 +43,28 @@ export {
   guessFromAccount,
   guessCategoryByAmount,
   listSpendingPlacesNear,
+  predictManualTransaction,
+  scoreSmsCategory,
   type LocationGuess,
   type AccountGuess,
   type AmountGuess,
   type SpendingPlacePin,
+  type AmountPill,
+  type CalendarFeatures,
+  type RecurringPatternMatch,
+  type ManualPredictionResult,
+  type SmsCategoryScoringResult,
 } from './predictions';
+
+export {
+  recordPredictionCorrection,
+  upsertSmsCategoryCorrection,
+  linkSmsCorrectionTransaction,
+  listRecentPredictionCorrections,
+  getPredictionCorrectionStats,
+  type PredictionCorrectionContext,
+  type PredictionCorrectionStats,
+} from './prediction-telemetry';
 
 export {
   listCategories,

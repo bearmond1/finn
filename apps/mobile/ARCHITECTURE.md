@@ -1,6 +1,6 @@
 # Finn Mobile (`apps/mobile`) — AI Architecture & Business Logic Reference
 
-Compact technical reference for AI-assisted development. Read this before editing mobile business logic, predictions, SMS sync, recurring schedules, or SQLite schema. Update this file in the same commit whenever rules, thresholds, or schema change.
+Compact technical reference for AI-assisted development. Read this before editing mobile business logic, predictions, SMS sync, recurring schedules, or SQLite schema. Keep this file updated in the same commit whenever rules, thresholds, or schema change.
 
 ---
 
@@ -8,145 +8,110 @@ Compact technical reference for AI-assisted development. Read this before editin
 
 | Subsystem | Path | Key Symbols |
 |---|---|---|
-| SQLite & migrations | `src/db/sqlite.ts` | `getDatabase` (WAL + `busy_timeout=5000` + 13 secondary indexes + atomic init), `generateUUID`, `backfillAndEnsureIncomeCategories` |
-| Core types | `src/db/types.ts` | `Account`, `Category`, `Transaction`, `RecurringTransaction`, `AccountSmsBinding`, `SmsSuggestion`, `AccountBalanceWarning` |
-| DB barrel (zero-logic) | `src/db/repo.ts` | Re-exports `accounts`, `transactions`, `settings`, `predictions`, `categories`, `recurring`, `sms`, `utils/datetime` (no circular imports) |
-| Accounts | `src/db/accounts.ts` | `listAccounts` (batched balance query), `calculateAccountBalance`, `getMedianAccountFromTransactions`, `validateTransferAccounts`, `createAccount`, `updateAccount` |
-| Transactions | `src/db/transactions.ts` | `createTransaction` (enforces positive amount + single-currency transfer invariant), `updateTransaction`, `listTransactions`, `listExpensesLastNDays`, `listTransactionsByRecurring` |
-| Settings KV | `src/db/settings.ts` | `getMetaValue`, `setMetaValue`, `deleteMetaValue`, `getBaseCurrency`, `setBaseCurrency`, `isLocationGuessEnabled` |
-| Predictions & map | `src/db/predictions-math.ts`, `src/db/predictions.ts` | Pure `pickTypicalId`, `clusterSpendingPlaces`; DB `guessDefaultsFromLocation`, `guessFromAccount`, `guessCategoryByAmount`, `listSpendingPlacesNear` |
-| Categories | `src/db/category-tree.ts`, `src/db/categories.ts` | Pure `KNOWN_INCOME_CATEGORY_NAMES`, `isIncomeCategory`, `isProtectedCategory`, `buildCategoryPathMap`, `buildCategoryTree`; DB `listCategories`, `listCategoriesRaw`, `filterCategoriesByType`, `getDefaultCategory`, `listTopUsedCategories`, atomic `deleteCategory` (also reassigns `sms_suggestions.category_id`) |
-| Recurring engine | `src/db/recurring-schedule.ts`, `src/db/recurring-runner.ts`, `src/db/recurring.ts` | Pure `advanceRecurringDate`, `computeNextDueDate`, `isRecurringOccurrenceDueNow`, `formatRecurrenceSummary`; atomic `processAutoSubmitRecurring`, `listPendingApprovalRecurring`, `approveRecurringOccurrence`, `skipRecurringOccurrence`, `shiftNextAndKeepSchedule`, `shiftNextAndAlterSchedule` |
-| SMS DB & warnings | `src/db/sms-bindings.ts`, `src/db/sms-reconciliation-math.ts`, `src/db/sms-reconciliation.ts`, `src/db/sms-suggestions.ts`, `src/db/sms.ts` | Atomic `bindAccountSmsThread`, `unbindAccountSmsThread`, `acceptSmsSuggestion` (`status='pending'` guard), `markSmsReversed`, `linkSmsSuggestionToExisting`; pure `subsetMatchesTargetCents`, `isDiffExplainedByPending`, `computeEffectiveBalanceDiff`; `listAccountBalanceWarnings`, `applyOneTapBalanceAdjustment`, `guessCategoryForSms`, `upsertSmsSuggestion` (`string \| null`) |
-| SMS parsers | `src/services/sms-parsers/{types,merchant,tbc,credo}.ts`, `src/services/sms-parser.ts` | `detectBankSender`, `parseBankSms`, `normalizeSmsMerchant`, `tryParseTbcBody`, `tryParseCredoBody` |
-| SMS sync & arrival GPS | `src/services/sms-permissions.ts`, `src/services/sms-matching.ts`, `src/services/sms-sync.ts` | Permissions (`requestSmsPermission`, `syncWatchedSmsSenders`, background location); pure Pass-1/Pass-2 matching (`analyzeSmsMessages`, `findHighConfidenceMatch`, `findMediumConfidenceMatch`, `findBalanceSyncCutoff`, `matchCapturedLocation`); atomic serialized `syncBoundSmsThreads` |
-| Native Android SMS module | `modules/finn-sms/` | `FinnSmsModule.kt`, `SmsLocationReceiver.kt`, `SmsLocationStore.kt`, `index.ts` |
-| GPS & location guess | `src/services/location.ts` | `NEARBY_RADIUS_METERS`, `initLocationLifecycle`, `refreshLocationAndGuess`, `captureCurrentLocationFast`, `recomputeLocationGuess`, `useLocationSnapshot` |
-| FX & currencies | `src/services/fx-math.ts`, `src/services/exchange-rates.ts`, `src/constants/currencies.ts` | Pure `convertToBaseCurrency`, `buildFallbackRates`; cached/deduped `getExchangeRates` (8s timeout), `getCachedOrFallbackRates`, `deduceSuggestedCurrencies` |
-| Cloud sync | `src/services/sync.ts` | `getSyncMeta`, `saveSyncMeta`, atomic serialized `runSync` (strict `@finn/api-client` types, safe JSON parsing, preserves `0` coords & `attachments`) |
-| Shared utilities & hooks | `src/utils/{datetime,geo,format,errors,transaction-display,sms-lookback}.ts`, `src/hooks/{use-magnetic-scroll,use-add-transaction-draft}.ts` | Calendar validation (`isValidYmd`), `haversineMeters`, `formatMoney`, `round2`, `isPrefilledZero`, `getErrorMessage`, `safeJsonParse`, `useMagneticScroll`, `useAddTransactionDraft` |
-| Screens | `src/app/` | `(tabs)/index.tsx` (Feed), `(tabs)/add.tsx`, `(tabs)/accounts.tsx`, `(tabs)/categories.tsx`, `(tabs)/settings.tsx`, `transaction/[id].tsx`, `account/[id].tsx`, `recurring.tsx`, `map.tsx` |
-| Shared & feature UI | `src/components/` | `transaction-row.tsx`, `balance-warning-card.tsx`, `shift-recurring-modal.tsx`, `expense-pie-chart.tsx`, `keyboard-sheet-modal.tsx`, `magnetic-modal-scroll-view.tsx`, `sms-thread-picker-modal.tsx`, `category-tree-modal.tsx`, `currency-picker-modal.tsx`, `date-time-picker-modal.tsx`, `emoji-picker.tsx` (data in `src/constants/emojis.ts`), `transaction-edit-modals.tsx`, `ui/{type-switcher,detail-row}.tsx`, `feed/`, `add/`, `accounts/`, `recurring/`, `categories/`, `settings/`, `sms/` |
-| Mobile unit tests | `tests/` | Zero-dependency Node 24 test suite (`npm --prefix apps/mobile run test`; also run by `scripts/check.ps1` and `scripts/check.sh`) |
+| SQLite & migrations | `src/db/sqlite.ts` | `getDatabase`, `generateUUID`, `backfillAndEnsureIncomeCategories` |
+| Core types | `src/db/types.ts` | `Account`, `Category`, `Transaction`, `RecurringTransaction`, `AccountSmsBinding`, `SmsSuggestion`, `AccountBalanceWarning`, `PredictionCorrection` |
+| Repo barrel | `src/db/repo.ts` | Re-exports all DB modules (`accounts`, `transactions`, `categories`, `settings`, `predictions`, `prediction-telemetry`, `recurring`, `sms`) |
+| Accounts & transactions | `src/db/accounts.ts`, `src/db/transactions.ts`, `src/db/settings.ts` | `calculateAccountBalance`, `createTransaction`, `updateTransaction`, `listExpensesLastNDays`, `listTransactionsByRecurring`, `getBaseCurrency`, `isLocationGuessEnabled` |
+| Prediction features & math | `src/db/prediction-features.ts`, `src/db/prediction-scoring-math.ts`, `src/db/predictions-math.ts` | `recencyWeight`, `detectPaydayDays`, `extractCalendarFeatures`, `detectDueRecurringPatterns`, `computeTopAmountPills`, `predictManualTransactionMath`, `scoreSmsCategoryMath`, `clusterSpendingPlaces` |
+| Prediction DB & telemetry | `src/db/predictions.ts`, `src/db/prediction-telemetry.ts` | `predictManualTransaction`, `scoreSmsCategory`, `guessDefaultsFromLocation`, `recordPredictionCorrection`, `upsertSmsCategoryCorrection`, `linkSmsCorrectionTransaction`, `getPredictionCorrectionStats` |
+| Categories | `src/db/categories.ts`, `src/db/category-tree.ts` | `filterCategoriesByType`, `getDefaultCategory`, `listTopUsedCategories`, `buildCategoryPathMap`, `buildCategoryTree`, `isIncomeCategory`, `isProtectedCategory` |
+| Recurring engine | `src/db/recurring.ts`, `src/db/recurring-schedule.ts`, `src/db/recurring-runner.ts` | `advanceRecurringDate`, `isRecurringOccurrenceDueNow`, `processAutoSubmitRecurring`, `listPendingApprovalRecurring`, `approveRecurringOccurrence`, `skipRecurringOccurrence`, `shiftNextAndKeepSchedule`, `shiftNextAndAlterSchedule` |
+| SMS DB & warnings | `src/db/sms.ts`, `src/db/sms-bindings.ts`, `src/db/sms-suggestions.ts`, `src/db/sms-reconciliation.ts`, `src/db/sms-reconciliation-math.ts` | `bindAccountSmsThread`, `listAccountBalanceWarnings`, `applyOneTapBalanceAdjustment`, `guessCategoryForSms`, `acceptSmsSuggestion`, `updateSmsSuggestionCategory`, `linkSmsSuggestionToExisting`, `enrichTransactionPayeeIfBlank` |
+| SMS parser & sync | `src/services/sms-parser.ts`, `src/services/sms-parsers/`, `src/services/sms-matching.ts`, `src/services/sms-sync.ts`, `src/services/sms-permissions.ts` | `detectBankSender`, `parseBankSms`, `normalizeSmsMerchant`, `analyzeSmsMessages`, `syncBoundSmsThreads`, `syncWatchedSmsSenders` |
+| Native Android SMS module | `modules/finn-sms/` | `FinnSmsModule.kt` (`listThreads`, `listMessages`, `setWatchedSenders`, `getCapturedLocations`), `SmsLocationReceiver.kt`, `SmsLocationStore.kt`, `index.ts` |
+| GPS & location | `src/services/location.ts`, `src/utils/geo.ts` | `NEARBY_RADIUS_METERS`, `initLocationLifecycle`, `refreshLocationAndGuess`, `captureCurrentLocationFast`, `recomputeLocationGuess`, `useLocationSnapshot` |
+| FX & currencies | `src/services/exchange-rates.ts`, `src/services/fx-math.ts`, `src/constants/currencies.ts` | `getExchangeRates`, `getCachedOrFallbackRates`, `convertToBaseCurrency`, `deduceSuggestedCurrencies` |
+| Cloud sync | `src/services/sync.ts` | `getSyncMeta`, `saveSyncMeta`, `runSync` |
+| Add-screen draft & pills | `src/hooks/use-add-transaction-draft.ts`, `src/components/add/amount-pills-row.tsx` | `useAddTransactionDraft`, `AmountPillsRow` |
+| Screens | `src/app/` | `(tabs)/index.tsx`, `(tabs)/add.tsx`, `(tabs)/accounts.tsx`, `(tabs)/categories.tsx`, `(tabs)/settings.tsx`, `transaction/[id].tsx`, `account/[id].tsx`, `recurring.tsx`, `map.tsx` |
+| Unit tests | `tests/` | `npm --prefix apps/mobile test` (`prediction-scoring.test.mjs`, `sms-parser.test.mjs`, `sms-matching.test.mjs`, `recurring-and-utils.test.mjs`) |
 
 ---
 
 ## 2. Local SQLite Schema (`src/db/sqlite.ts`)
 
-Raw `expo-sqlite` (`finn.db`), `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`, zero ORM. All schema evolution uses `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` (13 secondary indexes covering balances, feed, category usage, geo, payee lookup, recurring schedules, and SMS matching), and idempotent `PRAGMA table_info(...)` + `ALTER TABLE` guards inside an atomic `withTransactionSync` init block. Multi-statement mutations (`runSync` pull, `syncSingleAccountBinding`, `deleteCategory`, `processAutoSubmitRecurring`, `approveRecurringOccurrence`, `shiftNextAndAlterSchedule`, `bindAccountSmsThread`, `unbindAccountSmsThread`, `acceptSmsSuggestion`, `markSmsReversed`, `linkSmsSuggestionToExisting`, `saveSyncMeta`) run inside `db.withTransactionSync(...)`.
+Raw `expo-sqlite` (`finn.db`), WAL mode, `PRAGMA foreign_keys = ON`, zero ORM. Schema evolution uses `CREATE TABLE IF NOT EXISTS` plus idempotent `PRAGMA table_info(...)` + `ALTER TABLE` guards.
 
 | Table | Purpose / Mobile-Specific Columns |
 |---|---|
-| `accounts` | Core accounts; balance computed via batched `getAccountDeltasMap` / `calculateAccountBalance` (`initial_balance + income - expenses - transferOut + transferIn`) |
-| `categories` | Hierarchical tree (`parent_id`), `kind` (`'expense' \| 'income'`, auto-backfilled by `backfillAndEnsureIncomeCategories` including all 7 default income children) |
-| `transactions` | Core ledger; `exchange_rate = 1.0`, `converted_amount = amount`, `location_name`, `latitude`, `longitude`, `recurring_id` (links back to spawning recurring rule), `is_deleted` soft-delete |
+| `accounts` | Core accounts; balance computed via `calculateAccountBalance` (`initial_balance + income - expenses - transferOut + transferIn`) |
+| `categories` | Hierarchical tree (`parent_id`), `kind` (`'expense' \| 'income'`, auto-backfilled by `backfillAndEnsureIncomeCategories`) |
+| `transactions` | Core ledger; `exchange_rate = 1.0`, `converted_amount = amount`, `location_name`, `latitude`, `longitude`, `recurring_id`, `is_deleted` soft-delete |
 | `recurring_transactions` | Versioned schedules: `series_id`, `anchor_date`, `scheduled_time`, `end_date`, `next_due_date`, `next_override_date`, `auto_submit`, `active` |
 | `account_sms_bindings` | 1-to-1 `account_id -> (thread_id, sender_address, min_date_ms)` plus `last_sms_balance*` and `dismissed_balance_date_ms` |
-| `sms_suggestions` | Extracted SMS queue keyed by `UNIQUE(account_id, sms_id)`; tracks `status` (`pending \| accepted \| dismissed \| reversed \| matched_existing`), `transaction_id`, `duplicate_of_txn_id`, `location_name`, `latitude`, `longitude` |
+| `sms_suggestions` | Extracted SMS queue keyed by `UNIQUE(account_id, sms_id)`; tracks `status` (`pending \| accepted \| dismissed \| reversed \| matched_existing`), `category_id`, `predicted_category_id`, `transaction_id`, `duplicate_of_txn_id`, `location_name`, `latitude`, `longitude` |
+| `prediction_corrections` | Telemetry table logging user overrides to auto-suggested values: `source` (`manual_add \| sms_suggestion`), `field` (`account \| type \| category \| amount`), `predicted_value`, `corrected_value`, `context_json`, `transaction_id`, `sms_suggestion_id`, `created_at` |
 | `sync_meta` | Key-value store: `device_id`, `server_url`, `auth_token`, `auth_email`, `last_sync_at`, `base_currency`, `location_guess_enabled`, `fx_rates_<BASE>` |
 
 ---
 
-## 3. Input Prediction & Guessing Rules
+## 3. Weighted Scoring Prediction Pipeline & Correction Telemetry
 
-All frequency-based selectors use `pickTypicalId` (`src/db/predictions-math.ts`) or equivalent SQL `GROUP BY ... ORDER BY COUNT(*) DESC, MAX(timestamp_unix) DESC LIMIT 1`: highest occurrence count (mode), tie-broken by latest `timestamp_unix`.
+### 3.1 Shared Temporal, Calendar, Recency & Recurring Features (`src/db/prediction-features.ts`)
+- **Recency decay (`recencyWeight`)**: exponential half-life `30 days`, floor `0.05`: `max(0.05, exp(-ageDays * ln(2) / 30))`.
+- **Time-of-day buckets (`hourToTimeBucket`)**: `morning (05–10)`, `midday (11–14)`, `afternoon (15–17)`, `evening (18–21)`, `night (22–04)` plus `dayOfWeek (0..6)`.
+- **Calendar flags (`extractCalendarFeatures`)**:
+  - `isWeekend`: Saturday (`6`) or Sunday (`0`).
+  - `isPaydayWindow`: circular `[-1, +4]` days around payday anchors learned by `detectPaydayDays` from recurring major/salary income transactions (fallback `[1, 15, 30]`).
+- **Location clustering (`clusterNearbyHistory`)**: active only when `isLocationGuessEnabled()` and `nearby.length >= MIN_LOCATION_GUESS_MATCHES` (`3` txns within `20 m` Haversine); each nearby txn weighted by `recencyWeight * exp(-distMeters / 15)`.
+- **Exact recurring / subscription detection (`detectDueRecurringPatterns`)**:
+  - Explicit active `recurring_transactions` due within `±2 days` (`confidence = 1.0`).
+  - Implicit historical patterns: grouped by `(account, type, category, payee/amount)` appearing across `>= 2` distinct months, consistent amount (`±2%` or `±0.02`), consistent `dayOfMonth` (spread `<= 3 days`), due within `±2 days` of today, and not already logged in current `YYYY-MM` (`confidence = 0.65..0.95`).
 
-### 3.1 Add Transaction Draft & Preservation (`src/hooks/use-add-transaction-draft.ts`, `src/app/(tabs)/add.tsx`)
-- Module-level `savedDraft` preserves user selections (`type`, `accountId`, `categoryId`, `amountStr`, `payee`, `note`, manual-pick flags) across tab switches and stack navigation until saved.
-- Manual locks (`accountManuallyPickedRef`, `typeManuallyPickedRef`, `categoryManuallyPickedRef`) prevent background GPS updates or amount typing from overwriting an explicit user pick (critical: prevents picked `income` from flipping back to `expense`).
-- Live timestamp clock is isolated inside `LiveTimestampBadge` (`src/components/add/live-timestamp-badge.tsx`) and pauses when blurred or when `customDateTime` is set.
+### 3.2 Manual New-Transaction Pipeline (`predictManualTransactionMath` in `src/db/prediction-scoring-math.ts`)
+- **Draft & lock preservation (`useAddTransactionDraft`)**: `savedDraft` preserves user picks across tab/stack navigation; `accountManuallyPickedRef`, `typeManuallyPickedRef`, and `categoryManuallyPickedRef` prevent GPS updates or typed amounts from overriding explicit user choices. Explicit `params.accountId` always locks account.
+- **Account weights (`MANUAL_WEIGHTS.account`)**: `recency 1.0 + location 2.4 + time 0.6 + calendar 0.45 + recurring 2.2` (each signal normalized to `[0..1]`; fallback to `getLastActiveAccount()` if no history).
+- **Type weights (`MANUAL_WEIGHTS.type`)**: `recency 1.0 + location 2.0 + time 0.5 + calendar 0.7 + recurring 2.2 + amount 2.6` (defaults to `'expense'`).
+- **Category weights (`MANUAL_WEIGHTS.category`)**, strictly filtered by `filterCategoriesByType(allCats, type)`: `recency 1.0 + location 2.6 + time 0.9 + calendar 0.6 + recurring 2.5 + amount 3.2 + correction 0.6` (exact amount `< 0.005` gives `1.0`, close log-ratio `<= 0.15` gives smooth falloff; cross-account backoff `0.25`).
+- **Top-N Amount Pills (`computeTopAmountPills`, rendered via `AmountPillsRow`)**: up to 5 deduplicated pills ranked `due recurring (exact)` -> `active 20 m location cluster (top-2 modes + weighted median)` -> `account+category history (top-2 modes + weighted median)`. Tapping a recurring pill also fills blank payee and unlocked account/type/category.
 
-### 3.2 Default Account Precedence (Fresh Draft)
-1. Explicit route param `params.accountId` (also locks `accountManuallyPickedRef`).
-2. Location guess (`guessDefaultsFromLocation(lat, lon, 20)`): used **only** if `isLocationGuessEnabled()` is true **and** `matchCount >= MIN_LOCATION_GUESS_MATCHES` (`3` non-deleted transactions within `20 m` Haversine radius).
-3. Most frequently used active account across all transactions (`getMedianAccountFromTransactions`).
-4. Most recently created active account (`getLastActiveAccount`).
-5. First active account in list.
+### 3.3 Dedicated SMS Category Scoring Pipeline (`scoreSmsCategoryMath` in `src/db/prediction-scoring-math.ts`)
+Called by `guessCategoryForSms` (`src/db/sms-suggestions.ts`) using SMS `date`, `time`, `smsDateMs`, arrival `latitude`/`longitude`, `merchant`, `kind`, `amount`, and `accountId`, strictly filtered by `filterCategoriesByType`:
+- **Weights (`SMS_CATEGORY_WEIGHTS`)**: `exactPayee 4.0`, `correctionMemory 3.6`, `fuzzyMerchant 2.2` (`merchantTokenOverlap >= 0.5`), `recurring 2.2`, `keywordRule 2.0` (`KEYWORD_RULES` / `interest_income` / `refund`), `location 1.8` (`>= 3` txns within `20 m` of SMS arrival GPS), `amount 1.6`, `timeCalendar 0.7`.
+- **Correction feedback**: past `sms_suggestion` category corrections for matching/similar merchants boost `corrected_value` and softly penalize rejected `predicted_value`.
+- Falls back to `getDefaultCategory(type)` (`Other` / `Other Income`) when max score is `0`.
 
-### 3.3 Transaction Type & Category Precedence
-- **Type** (if not manually picked): valid location guess type -> account's typical type (`guessFromAccount(accountId)`) -> `'expense'`.
-- **Category** (`pickSuggestedCategoryForType`, always filtered by `filterCategoriesByType(allCats, targetType)` so income/expense categories never cross):
-  1. Valid location guess (`>= 3` within `20 m`, matching `targetType` and `accountId`).
-  2. Account's typical category for `targetType` (`guessFromAccount(accountId, targetType)`).
-  3. Top used category for `targetType` with `usage_count > 0` (`listTopUsedCategories(targetType, 8)`).
-  4. Default category for `targetType` (`Other` / `Other Income`) -> first valid category.
-- **Amount-triggered override** (when user types `parsedAmount` and `!categoryManuallyPickedRef`):
-  - Calls `guessCategoryByAmount(accountId, amount, lockedType?)` matching `ABS(amount - ?) < 0.005` on same account.
-  - If `typeManuallyPickedRef` is true, strictly restricts match to that `type`; otherwise may switch `type` to the amount's typical type.
+### 3.4 Correction Telemetry (`src/db/prediction-telemetry.ts`)
+- **Manual Add**: `useAddTransactionDraft` captures baseline `savedDraft.predicted` (`accountId`, `type`, `categoryId`, `topAmount`, calendar/location context) and on Save logs one `prediction_corrections` row per overridden field (`account`, `type`, `category`, `amount`).
+- **SMS Suggestions**: `sms_suggestions.predicted_category_id` stores the initial auto-suggested category; `updateSmsSuggestionCategory` upserts (or clears if reverted) a `prediction_corrections` row, and `acceptSmsSuggestion` links `transaction_id`.
+- Settings (`src/app/(tabs)/settings.tsx`) displays aggregate counts via `getPredictionCorrectionStats()`.
 
-### 3.4 Account Currency Deduction (`deduceSuggestedCurrencies` in `src/constants/currencies.ts`)
-Ordered deduplicated priority put above alphabetical A-Z list:
-1. Currencies already used by existing accounts (ranked by account count).
-2. Currency for current GPS `isoCountryCode` (`COUNTRY_TO_CURRENCY`).
-3. Currency for device locale region/language (`LANGUAGE_TO_CURRENCY`, strips BCP-47 extension subtags `-u-`/`-t-`/`-x-`).
-4. Fallback `USD`, `EUR` if fewer than 2 suggestions.
-
-### 3.5 SMS Category Prediction (`guessCategoryForSms` in `src/db/sms-suggestions.ts`)
-Filtered to `filterCategoriesByType(allCats, type)` (accepts optional preloaded `cachedCategories` to avoid per-SMS category scans):
-1. Most recent non-deleted transaction with exact case-insensitive trimmed `payee` match and same `type`.
-2. Event `kind` (`interest_income` -> Interest & Yield; `refund` -> Refunds & Reimbursements) or `KEYWORD_RULES` regex on normalized merchant.
-3. `guessCategoryByAmount(accountId, amount, type)`.
-4. `getDefaultCategory(type)` (`Other` / `Other Income`).
+### 3.5 Account Currency Deduction (`deduceSuggestedCurrencies` in `src/constants/currencies.ts`)
+Ordered deduplicated priority above alphabetical A-Z list: existing account currencies (by count) -> GPS `isoCountryCode` -> device locale region/language -> `USD`/`EUR` fallback.
 
 ---
 
 ## 4. SMS Ingestion, Deduplication, Balance Warnings & Arrival GPS
 
-### 4.1 Parser Rules (`src/services/sms-parsers/`, `src/services/sms-parser.ts`)
+### 4.1 Parser Rules (`src/services/sms-parsers/`)
 - Supported banks: **TBC Bank** (`TBC SMS`, `TBC`, `TBC BANK`, `TBCBANK`) and **Credo Bank** (`CREDO BANK`, `CREDO`, `MYCREDO`, `CREDOBANK`).
-- **Hermes compatibility**: Use positional regex capture groups (`m[1]`, `m[2]`, ...) only — never named capture groups. Amount patterns require a leading digit (`\d[\d,]*(?:\.\d{1,2})?`) and `Number.isFinite` checks so malformed/comma-only strings never produce `NaN`.
-- **Exclusions run first**: 3DS/OTP codes (`Code: \d+`), declined/insufficient funds, standalone loyalty earn notices (`you've earned ...`), login/wallet activation notices.
-- **Rules**: TBC `T1` (`TBC_REVERSAL`), `T2` (`TBC_CARD_WITH_BALANCE`), `T3` (`TBC_CARD_NO_BALANCE`), `T4` (`TBC_MONEY_TRANSFER_OUT`), `T5` (`TBC_DEPOSIT_IN`), `T6` (`TBC_AUTO_TRANSFER_OUT`); Credo `C1` (`CREDO_CARD_PAYMENT`), `C2` (`CREDO_UTILITY_PAYMENT`), `C3` (`CREDO_OUTGOING_TRANSFER`), `C4` (`CREDO_INCOMING_TRANSFER`), `C5` (`CREDO_CARD_REFUND`), `C6` (`CREDO_DEPOSIT_INTEREST`).
-- **Never deduplicate SMS by `(body, minute)`**: identical back-to-back transit charges occur seconds apart. Always key strictly on Android `sms._id` (`UNIQUE(account_id, sms_id)`).
+- **Hermes compatibility**: positional regex capture groups (`m[1]`, `m[2]`, ...) only — never named capture groups.
+- **Exclusions run first**: 3DS/OTP codes, declined/insufficient funds, standalone loyalty earn notices, login/wallet activation notices.
+- **Rules**: TBC `T1`–`T6` (`tbc.ts`), Credo `C1`–`C6` (`credo.ts`).
+- **Never deduplicate SMS by `(body, minute)`**: back-to-back transit taps can have identical bodies; key strictly on Android `sms._id` (`UNIQUE(account_id, sms_id)`).
 
-### 4.2 Two-Pass Sync Engine (`src/services/sms-matching.ts`, `src/services/sms-sync.ts`)
-- Serialized via `syncQueueTail` so targeted per-account syncs never race with global syncs; all SQLite writes execute atomically in a single `withTransactionSync` block, with reverse-geocode lookups dispatched after commit.
-- **Pass 1 (`analyzeSmsMessages`, chronological with 14-day warmup lookback)**:
-  - Pairs reversals (`kind === 'reversal'`) against matching prior outflow within `24 h` (`status = 'reversed'`; soft-deletes linked transaction if already accepted).
-  - Resolves cross-currency SMS amounts using exact balance delta (`lastKnownBalance - remainingBalance`) when unbroken balance continuity exists; otherwise falls back to `convertToBaseCurrency` and annotates note with `(FX est.)`.
-  - `shouldTrackBalanceOnAccount`: ignores `interest_income` balances on non-`savings`/`investment` accounts (prevents Credo deposit balances on shared thread from polluting checking/card accounts).
+### 4.2 Two-Pass Sync Engine (`src/services/sms-sync.ts`, `src/services/sms-matching.ts`)
+- **Pass 1 (14-day warmup lookback)**: pairs `24 h` reversals (`status = 'reversed'`; soft-deletes accepted txn), resolves cross-currency exact balance delta with FX-estimate fallback, ignores `interest_income` balance on non-`savings`/`investment` accounts.
 - **Pass 2 (4-Layer Deduplication & Enrichment)**:
-  1. **Smart bind cutoff** (`src/utils/sms-lookback.ts`, `sms-thread-picker-modal.tsx`): defaults to `'since_last'` (`stats.latestTimestampUnix * 1000`) when account already has `>= 1` transaction; `7d`/`today`/`30d`/`all`/`now` remain 1 tap away.
-  2. **1-to-1 greedy matcher** (`findHighConfidenceMatch` / `findMediumConfidenceMatch`, by closest `timestamp_unix`, transfers mapped to `inflow`/`outflow`; each existing txn claims at most 1 SMS):
-     - **High confidence** (`±0.015` amount AND same calendar date or `±6 h`) -> silent `matched_existing`. Re-evaluates existing `'pending'` items on rescan so manual entries auto-clear delayed SMS.
-     - **Medium confidence** (`±24 h` exact amount, OR cross-currency within `±3.5%` on same date / `±12 h`) -> stays `'pending'` with `duplicate_of_txn_id` banner (`Link & Skip` vs `Add Anyway`).
-  3. **Balance-sync short-circuit** (`findBalanceSyncCutoff`): on accounts with transactions or `|initial_balance| >= 0.01`, if an SMS balance matches Finn's `appBal` (`±0.01`) with no newer Finn txn `> 6 h` later, all SMS up through that timestamp auto-mark `matched_existing`.
-  4. **Blank-payee enrichment** (`enrichTransactionPayeeIfBlank`): high-confidence match or `Link & Skip` backfills empty `payee` on non-transfer transactions with normalized SMS merchant.
+  1. Smart bind cutoff: defaults to `'since_last'` when account has `>= 1` txn.
+  2. Greedy 1-to-1 matcher: high confidence (`±0.015` AND same date or `±6 h`) -> `matched_existing`; medium confidence (`±24 h` exact or `±3.5%` cross-currency same date / `±12 h`) -> `duplicate_of_txn_id` warning (`Link & Skip` vs `Add Anyway`). Re-checks `'pending'` on rescan.
+  3. Balance-sync short-circuit: SMS balance matches `appBal` (`±0.01`) with no newer Finn txn `> 6 h` later -> auto-marks through timestamp as `matched_existing`.
+  4. Blank-payee backfill (`enrichTransactionPayeeIfBlank`, non-transfers only).
 
-### 4.3 Balance Mismatch Warnings (`src/db/sms-reconciliation-math.ts`, `src/db/sms-reconciliation.ts`)
-- `MIN_BALANCE_ADJUSTMENT_DIFF = 1.0`: never suggest balance adjustment when `|rawDiff| < 1.0` or residual `|effectiveDiff| < 1.0`.
-- Pending SMS suppression (`isDiffExplainedByPending`): skips warning if all pending, non-duplicate pending, up-to-balance-timestamp pending, any single pending item (within `< 1.0`), or any subset (`<= 16` items, `±0.05` tol) explains `smsBal - appBal`.
-- Partial pending accounting (`computeEffectiveBalanceDiff`): subtracts `upToNonDupDelta` (or `upToAllDelta` if it shrinks residual without flipping sign) before computing `effectiveDiff = smsBal - appBal - accountedPendingDelta`. `applyOneTapBalanceAdjustment` adjusts by `effectiveDiff`.
+### 4.3 Balance Mismatch Warnings (`src/db/sms-reconciliation.ts`, `src/db/sms-reconciliation-math.ts`)
+- `MIN_BALANCE_ADJUSTMENT_DIFF = 1.0`: never suggest adjustment when raw or residual diff `< 1.0` unit.
+- Suppresses warning when pending SMS totals, single item (`< 1.0`), or subset (`<= 16` items, `±0.05` tol) explain `smsBal - appBal`; otherwise subtracts pending SMS delta before computing `effectiveDiff`.
 
-### 4.4 Arrival-Time GPS Capture (`modules/finn-sms/`, `src/services/sms-matching.ts`, `src/services/sms-sync.ts`)
-- Permissions: `READ_SMS`, `RECEIVE_SMS` (auto-requested once per session on upgraded installs), `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, optional `ACCESS_BACKGROUND_LOCATION` (toggleable in Settings).
-- `SmsLocationReceiver` listens to `android.provider.Telephony.SMS_RECEIVED` (`android:permission="android.permission.BROADCAST_SMS"`). Exits immediately unless sender is in `watched_senders` (`syncWatchedSmsSenders()` called on startup, bind, unbind, sync). Guards `pendingResult.finish()` against executor errors.
-- Grabs fresh fix via `LocationManager.getCurrentLocation` (4.5s timeout on inline executor `Executor { it.run() }` to avoid deadlock behind `latch.await()`) or recent `lastKnownLocation` (`abs(age) <= 45s` fast path; fallback `-60s..30m` for GPS clock skew). Ring buffer stores up to 250 entries / 30 days in `SharedPreferences` (rejects non-finite coordinates).
-- Matching (`matchCapturedLocation`): normalized 120-char body snippet within `±5 m` -> closest timestamp within `±90 s` -> foreground snapshot fallback **only** for SMS `<= 90 s` old (never stamps current GPS onto historical SMS). Copies `latitude`/`longitude`/`location_name` onto created `Transaction` on `acceptSmsSuggestion`.
+### 4.4 Arrival-Time GPS Capture (`modules/finn-sms/`, `sms-sync.ts`)
+- Permissions: `READ_SMS`, `RECEIVE_SMS` (auto-requested once/session on upgraded installs), `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, optional `ACCESS_BACKGROUND_LOCATION`.
+- `SmsLocationReceiver` listens to `SMS_RECEIVED` (`BROADCAST_SMS` permission), exits unless sender is in `watched_senders`, grabs fresh fix (4.5s timeout on inline executor `Executor { it.run() }`) or recent `lastKnownLocation` (`abs(age) <= 45s` fast path; fallback `-60s..30m`). Ring buffer: 250 entries / 30 days in `SharedPreferences`.
+- Matches normalized 120-char body snippet (`±5 m`) -> timestamp (`±90 s`) -> foreground snapshot fallback **only** for SMS `<= 90 s` old; copies coordinates to `transactions` on `acceptSmsSuggestion`.
 
 ---
 
-## 5. Recurring Transactions (`src/db/recurring-schedule.ts`, `src/db/recurring-runner.ts`, `src/db/recurring.ts`, `src/app/recurring.tsx`)
+## 5. Recurring Transactions, FX, Location & UI Invariants
 
-- **Auto-submit (`auto_submit = 1`)**: `processAutoSubmitRecurring()` catches up due occurrences on startup, AppState active resume, and 20s Feed interval (capped at 366 iterations/rule; each occurrence record + schedule advance runs atomically inside `withTransactionSync`).
-- **Approval (`auto_submit = 0`)**: `listPendingApprovalRecurring()` populates `Waiting for Approval` at top of Feed (hidden when empty).
-- **Time gating (`isRecurringOccurrenceDueNow`)**: dates `< today` due immediately; `> today` not due; `=== today` due all day when `scheduled_time` is null, or once local time `>= scheduled_time`.
-- **Schedule shifting**:
-  - **Keep schedule** (`shiftNextAndKeepSchedule`): sets `next_override_date` for next payment only; subsequent payments resume original `anchor_date` cadence (`computeNextDueDate` uses closed-form jumps for daily/weekly overrides so large shifts never double-charge).
-  - **Alter schedule** (`shiftNextAndAlterSchedule`): verifies rule is active, then atomically sets `end_date = newDate - 1 day` and `active = 0` on current rule and inserts a new active rule anchored to `newDate` with same `series_id`.
-- **Transaction linkage**: `recordTransactionForRule` writes `recurring_id = rule.id`. Rule detail sheet loads `listTransactionsByRecurring(rule.id, rule.series_id)` so history persists across shifted versions. `transaction/[id].tsx` button `Create Recurring Payment` opens `/recurring` prefilled with `startDate` advanced monthly strictly past today.
-
----
-
-## 6. FX, Location, Feed & UI Invariants
-
-- **Base currency & FX**: `getBaseCurrency()` = `sync_meta.base_currency` -> first created account's currency -> `'USD'`. `getExchangeRates` fetches `open.er-api.com/v6/latest/<BASE>` with 8s timeout, per-base in-flight deduplication, 24h SQLite cache (`fx_rates_<BASE>`), and built-in `FALLBACK_PER_USD` offline table (`src/services/fx-math.ts`).
-- **Location capture (`src/services/location.ts`)**: `initLocationLifecycle()` refreshes on launch and foreground resume (`getLastKnownPositionAsync(15m)` -> `Accuracy.Balanced` 4.5s timeout -> `Accuracy.High` 6s timeout -> reverse geocode with monotonic sequence guard). `add.tsx` saves immediately and backfills GPS asynchronously via `captureCurrentLocationFast()` if fix was not ready. `transaction/[id].tsx` always renders the `Location` row (opens 3 km Leaflet `/map` when set, or captures current GPS when unset). Cloud sync `ON CONFLICT DO UPDATE` preserves location columns via `COALESCE`.
-- **Feed (`src/app/(tabs)/index.tsx`)**: renders memoized JSX `ListHeaderComponent` (prevents header remounting), preloads `bindingsByAccount` map (zero render-time SQLite queries), renders `ExpensePieChartCard` (`buildExpensePieSlices`, last 30 days expenses, pure RN views, top 6 + `Other`, base currency on `All Accounts` or account currency when filtered), and caps initial `Recent Activity` at `10` transactions (`+20` per `Show more transactions` tap without re-scanning SMS).
-- **UI invariants**:
-  - Clear prefilled zeros (`isPrefilledZero`) on focus in numeric inputs; blank initial balance submits as `0`.
-  - Keyboard-safe layouts everywhere (`KeyboardSheetModal` registers listeners & mounts children only while `visible`, `KeyboardAvoidingView`, `keyboardShouldPersistTaps="handled"`).
-  - Magnetic overscroll (`useMagneticScroll`: `MAGNETIC_BOTTOM_GAP_DP = 32`, `MAX_OVERSCROLL_RATIO = 0.5`).
-  - Swipe-left save on Add screen (`SWIPE_SAVE_THRESHOLD = -80` when `parsedAmount !== null`).
-  - Number formatting (`formatMoney`): space thousands separator (`1 234 567.89`), never outputs `"-0.00"`.
-  - React Compiler (`reactCompiler: true`): never read/write refs during render; use `useEffect`/`useLayoutEffect` for mirror refs and `useState(() => ...)` for lazy `Animated.Value`/`PanResponder` initialization.
+- **Recurring (`src/db/recurring*.ts`)**: `auto_submit = 1` catches up on startup/resume/20s tick; `auto_submit = 0` populates Feed `Waiting for Approval` (hidden when empty) gated by optional `scheduled_time`. `shiftNextAndKeepSchedule` sets `next_override_date`; `shiftNextAndAlterSchedule` closes prior rule with `end_date = newDate - 1d` and creates new active rule on same `series_id`. Created txns record `recurring_id = rule.id`; rule detail sheet queries `listTransactionsByRecurring(rule.id, rule.series_id)`.
+- **FX & Base Currency**: `sync_meta.base_currency` -> first account's currency -> `'USD'`. `open.er-api.com` cached 24h in `sync_meta` + offline `FALLBACK_PER_USD`.
+- **Location (`src/services/location.ts`)**: startup + foreground resume (`getLastKnownPositionAsync(15m)` -> `Balanced` 4.5s -> `High` 6s -> reverse geocode). Manual save backfills GPS async if fix not ready. `transaction/[id].tsx` always renders Location row (opens 3 km `/map` or taps to set current GPS). Cloud sync preserves location via `COALESCE`.
+- **Feed & UI**: 30-day expense donut (`ExpensePieChartCard`, top 6 + `Other`), recent activity capped at 10 (`+20` Show More), auto-clear prefilled zeros (`isPrefilledZero`), keyboard-safe modals (`KeyboardSheetModal`), magnetic overscroll (`32 dp`, `0.5x`), swipe-left save (`-80`), space thousands separator (`formatMoney`).
