@@ -186,6 +186,16 @@ export interface PredictionCorrection {
   created_at: string;
 }
 
+export interface ImportBackupCheckpoint {
+  id: string;
+  label: string;
+  reason: string;
+  accounts_count: number;
+  categories_count: number;
+  transactions_count: number;
+  created_at: string;
+}
+
 export interface SyncMeta {
   device_id: string;
   server_url: string;

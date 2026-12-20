@@ -16,6 +16,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { CloudSyncCards } from '@/components/settings/cloud-sync-cards';
+import { DataTransferCard } from '@/components/settings/data-transfer-card';
 import { CURRENCY_BY_CODE } from '@/constants/currencies';
 import {
   getBaseCurrency,
@@ -54,6 +55,7 @@ export default function SettingsScreen() {
   const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [correctionStats, setCorrectionStats] = useState<PredictionCorrectionStats | null>(null);
+  const [transferRefreshKey, setTransferRefreshKey] = useState(0);
 
   const loadAll = useCallback(() => {
     const m = getSyncMeta();
@@ -71,6 +73,7 @@ export default function SettingsScreen() {
     const cached = getCachedOrFallbackRates(currentBase);
     setFxUpdatedAt(cached.updatedAt);
     setCorrectionStats(getPredictionCorrectionStats());
+    setTransferRefreshKey((k) => k + 1);
   }, []);
 
   useFocusEffect(
@@ -258,6 +261,8 @@ export default function SettingsScreen() {
               </View>
             </View>
           </View>
+
+          <DataTransferCard refreshKey={transferRefreshKey} onDataChanged={loadAll} />
 
           <CloudSyncCards
             meta={meta}

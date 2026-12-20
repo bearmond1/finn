@@ -119,3 +119,20 @@ export {
   linkSmsSuggestionToExisting,
   type AccountTransactionStats,
 } from './sms';
+
+export {
+  buildJoinedExportBundle,
+  exportTransactionsCsv,
+  exportTransactionsJson,
+  createBackupCheckpoint,
+  listBackupCheckpoints,
+  deleteBackupCheckpoint,
+  previewImportText,
+  importTransactionsFromText,
+  rollbackToBackupCheckpoint,
+  type ImportMode,
+  type ExportResult,
+  type ImportPreview,
+  type ImportExecutionResult,
+  type RollbackResult,
+} from './data-transfer';

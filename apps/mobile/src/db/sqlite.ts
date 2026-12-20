@@ -241,6 +241,20 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
     );
   `);
 
+  // Persistent backup checkpoints created before overwrite imports (enables one-tap rollback)
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS import_backups (
+      id                 TEXT PRIMARY KEY,
+      label              TEXT NOT NULL,
+      reason             TEXT NOT NULL,
+      accounts_count     INTEGER NOT NULL,
+      categories_count   INTEGER NOT NULL,
+      transactions_count INTEGER NOT NULL,
+      payload_json       TEXT NOT NULL,
+      created_at         TEXT NOT NULL
+    );
+  `);
+
   // Sync metadata table
   db.execSync(`
     CREATE TABLE IF NOT EXISTS sync_meta (
@@ -283,6 +297,8 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
       ON prediction_corrections(source, field, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_pred_corr_sms
       ON prediction_corrections(sms_suggestion_id) WHERE sms_suggestion_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_import_backups_created
+      ON import_backups(created_at DESC);
   `);
 }
 

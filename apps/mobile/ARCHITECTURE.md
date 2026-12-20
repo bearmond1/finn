@@ -9,8 +9,8 @@ Compact technical reference for AI-assisted development. Read this before editin
 | Subsystem | Path | Key Symbols |
 |---|---|---|
 | SQLite & migrations | `src/db/sqlite.ts` | `getDatabase`, `generateUUID`, `backfillAndEnsureIncomeCategories` |
-| Core types | `src/db/types.ts` | `Account`, `Category`, `Transaction`, `RecurringTransaction`, `AccountSmsBinding`, `SmsSuggestion`, `AccountBalanceWarning`, `PredictionCorrection` |
-| Repo barrel | `src/db/repo.ts` | Re-exports all DB modules (`accounts`, `transactions`, `categories`, `settings`, `predictions`, `prediction-telemetry`, `recurring`, `sms`) |
+| Core types | `src/db/types.ts` | `Account`, `Category`, `Transaction`, `RecurringTransaction`, `AccountSmsBinding`, `SmsSuggestion`, `AccountBalanceWarning`, `PredictionCorrection`, `ImportBackupCheckpoint` |
+| Repo barrel | `src/db/repo.ts` | Re-exports all DB modules (`accounts`, `transactions`, `categories`, `settings`, `predictions`, `prediction-telemetry`, `recurring`, `sms`, `data-transfer`) |
 | Accounts & transactions | `src/db/accounts.ts`, `src/db/transactions.ts`, `src/db/settings.ts` | `calculateAccountBalance`, `createTransaction`, `updateTransaction`, `listExpensesLastNDays`, `listTransactionsByRecurring`, `getBaseCurrency`, `isLocationGuessEnabled` |
 | Prediction features & math | `src/db/prediction-features.ts`, `src/db/prediction-scoring-math.ts`, `src/db/predictions-math.ts` | `recencyWeight`, `detectPaydayDays`, `extractCalendarFeatures`, `detectDueRecurringPatterns`, `computeTopAmountPills`, `predictManualTransactionMath`, `scoreSmsCategoryMath`, `clusterSpendingPlaces` |
 | Prediction DB & telemetry | `src/db/predictions.ts`, `src/db/prediction-telemetry.ts` | `predictManualTransaction`, `scoreSmsCategory`, `guessDefaultsFromLocation`, `recordPredictionCorrection`, `upsertSmsCategoryCorrection`, `linkSmsCorrectionTransaction`, `getPredictionCorrectionStats` |
@@ -22,9 +22,10 @@ Compact technical reference for AI-assisted development. Read this before editin
 | GPS & location | `src/services/location.ts`, `src/utils/geo.ts` | `NEARBY_RADIUS_METERS`, `initLocationLifecycle`, `refreshLocationAndGuess`, `captureCurrentLocationFast`, `recomputeLocationGuess`, `useLocationSnapshot` |
 | FX & currencies | `src/services/exchange-rates.ts`, `src/services/fx-math.ts`, `src/constants/currencies.ts` | `getExchangeRates`, `getCachedOrFallbackRates`, `convertToBaseCurrency`, `deduceSuggestedCurrencies` |
 | Cloud sync | `src/services/sync.ts` | `getSyncMeta`, `saveSyncMeta`, `runSync` |
+| Data import/export & backups | `src/db/data-transfer-format.ts`, `src/db/data-transfer.ts`, `src/services/file-transfer.ts`, `src/components/settings/data-transfer-card.tsx` | `JOINED_CSV_COLUMNS`, `serializeJoinedCsv`, `parseCsvTable`, `buildNormalizedImportPlan`, `exportTransactionsCsv`, `exportTransactionsJson`, `previewImportText`, `importTransactionsFromText`, `createBackupCheckpoint`, `listBackupCheckpoints`, `rollbackToBackupCheckpoint`, `saveExportFile`, `pickImportFileText` |
 | Add-screen draft & pills | `src/hooks/use-add-transaction-draft.ts`, `src/components/add/amount-pills-row.tsx` | `useAddTransactionDraft`, `AmountPillsRow` |
 | Screens | `src/app/` | `(tabs)/index.tsx`, `(tabs)/add.tsx`, `(tabs)/accounts.tsx`, `(tabs)/categories.tsx`, `(tabs)/settings.tsx`, `transaction/[id].tsx`, `account/[id].tsx`, `recurring.tsx`, `map.tsx` |
-| Unit tests | `tests/` | `npm --prefix apps/mobile test` (`prediction-scoring.test.mjs`, `sms-parser.test.mjs`, `sms-matching.test.mjs`, `recurring-and-utils.test.mjs`) |
+| Unit tests | `tests/` | `npm --prefix apps/mobile test` (`prediction-scoring.test.mjs`, `sms-parser.test.mjs`, `sms-matching.test.mjs`, `recurring-and-utils.test.mjs`, `data-transfer.test.mjs`) |
 
 ---
 
@@ -41,6 +42,7 @@ Raw `expo-sqlite` (`finn.db`), WAL mode, `PRAGMA foreign_keys = ON`, zero ORM. S
 | `account_sms_bindings` | 1-to-1 `account_id -> (thread_id, sender_address, min_date_ms)` plus `last_sms_balance*` and `dismissed_balance_date_ms` |
 | `sms_suggestions` | Extracted SMS queue keyed by `UNIQUE(account_id, sms_id)`; tracks `status` (`pending \| accepted \| dismissed \| reversed \| matched_existing`), `category_id`, `predicted_category_id`, `transaction_id`, `duplicate_of_txn_id`, `location_name`, `latitude`, `longitude` |
 | `prediction_corrections` | Telemetry table logging user overrides to auto-suggested values: `source` (`manual_add \| sms_suggestion`), `field` (`account \| type \| category \| amount`), `predicted_value`, `corrected_value`, `context_json`, `transaction_id`, `sms_suggestion_id`, `created_at` |
+| `import_backups` | Persistent rollback checkpoints (max 10 retained) snapshotting `accounts`, `categories`, `transactions`, `recurring_transactions`, `account_sms_bindings`, and `sms_suggestions` as `payload_json` before overwrite imports or on manual save |
 | `sync_meta` | Key-value store: `device_id`, `server_url`, `auth_token`, `auth_email`, `last_sync_at`, `base_currency`, `location_guess_enabled`, `fx_rates_<BASE>` |
 
 ---
@@ -115,3 +117,7 @@ Ordered deduplicated priority above alphabetical A-Z list: existing account curr
 - **FX & Base Currency**: `sync_meta.base_currency` -> first account's currency -> `'USD'`. `open.er-api.com` cached 24h in `sync_meta` + offline `FALLBACK_PER_USD`.
 - **Location (`src/services/location.ts`)**: startup + foreground resume (`getLastKnownPositionAsync(15m)` -> `Balanced` 4.5s -> `High` 6s -> reverse geocode). Manual save backfills GPS async if fix not ready. `transaction/[id].tsx` always renders Location row (opens 3 km `/map` or taps to set current GPS). Cloud sync preserves location via `COALESCE`.
 - **Feed & UI**: 30-day expense donut (`ExpensePieChartCard`, top 6 + `Other`), recent activity capped at 10 (`+20` Show More), auto-clear prefilled zeros (`isPrefilledZero`), keyboard-safe modals (`KeyboardSheetModal`), magnetic overscroll (`32 dp`, `0.5x`), swipe-left save (`-80`), space thousands separator (`formatMoney`).
+- **Import, Export, Overwrite & Rollback (`src/db/data-transfer*.ts`, `src/services/file-transfer.ts`, `DataTransferCard`)**:
+  - **Joined Export**: exports all non-deleted transactions as RFC 4180 CSV (43 joined columns) or full JSON bundle (`schema_version = 'finn-mobile-export-v1'`) joining account, transfer destination account, category, parent category, full `category_path`, `payee`, `note`, `tags`, GPS location, and recurring schedule fields. Uses native `expo-file-system` `Directory.pickDirectoryAsync()` + `dir.createFile()` / `File.pickFileAsync({ mimeTypes: ['*/*'] })` (and browser Blob/file input on Web).
+  - **Normalization & Invariants**: `buildNormalizedImportPlan` auto-detects CSV or JSON, matches or creates accounts and multi-level category trees (`category_path` / `parent_category_name` + `category_name`), splits multi-currency same-name accounts (`Name (CCY)`) to enforce single-currency-per-account, topologically sorts categories parents -> children, and enforces `exchange_rate = 1.0`, `converted_amount = amount`.
+  - **Merge vs Overwrite + Rollback**: `merge` upserts accounts, categories, and transactions. `overwrite` automatically saves a full `import_backups` checkpoint first (`reason = 'pre_overwrite_import'`), atomically replaces `accounts`, `categories`, and `transactions` in FK-safe order (`sms_suggestions` -> `account_sms_bindings` -> `recurring_transactions` -> `transactions` -> `categories` -> `accounts`), ensures `Other` + income defaults exist, and preserves recurring rules / SMS bindings whose accounts remain. `rollbackToBackupCheckpoint` atomically restores all 6 snapshotted tables and re-syncs watched SMS senders.
