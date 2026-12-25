@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { CategoryTreeModal } from '@/components/category-tree-modal';
+import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { DateTimePickerModal, type DateTimeValue } from '@/components/date-time-picker-modal';
 import { AccountPickerModal, FieldEditModal } from '@/components/transaction-edit-modals';
 import { DetailRow } from '@/components/ui/detail-row';
@@ -30,17 +31,19 @@ import {
 } from '@/db/repo';
 import type { Account, Category, Transaction, TransactionType } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
-import { captureCurrentLocationFast } from '@/services/location';
+import { formatExchangeRate, isCrossCurrency } from '@/services/fx-math';
+import { captureCurrentLocationFast, useLocationSnapshot } from '@/services/location';
 import { isValidYmd } from '@/utils/datetime';
 import { getErrorMessage, isStringArray, safeJsonParse } from '@/utils/errors';
 import { formatMoney } from '@/utils/format';
 import { getTransactionAppearance } from '@/utils/transaction-display';
 
-type ActiveFieldModal = 'amount' | 'payee' | 'note' | null;
+type ActiveFieldModal = 'amount' | 'exchange_rate' | 'converted_amount' | 'payee' | 'note' | null;
 type AccountPickerMode = 'from' | 'to' | null;
 
 export default function TransactionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const loc = useLocationSnapshot();
   const magnetic = useMagneticScroll();
   const mountedRef = useRef(true);
 
@@ -50,6 +53,7 @@ export default function TransactionDetailScreen() {
 
   const [treeVisible, setTreeVisible] = useState(false);
   const [dateTimeVisible, setDateTimeVisible] = useState(false);
+  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [accountPickerMode, setAccountPickerMode] = useState<AccountPickerMode>(null);
   const [activeField, setActiveField] = useState<ActiveFieldModal>(null);
   const [locating, setLocating] = useState(false);
@@ -93,17 +97,26 @@ export default function TransactionDetailScreen() {
     [txn, loadTxn]
   );
 
+  const resolvedAccountCurrency = useMemo(() => {
+    if (!txn) return '';
+    return (
+      txn.account_currency ||
+      accounts.find((a) => a.id === txn.account_id)?.currency ||
+      txn.currency
+    );
+  }, [txn, accounts]);
+
   const handleTypeSwitch = (nextType: TransactionType) => {
     if (!txn || nextType === txn.type) return;
 
     if (nextType === 'transfer') {
       const sameCurrencyTargets = accounts.filter(
-        (a) => a.id !== txn.account_id && a.currency === txn.currency
+        (a) => a.id !== txn.account_id && a.currency === resolvedAccountCurrency
       );
       if (sameCurrencyTargets.length === 0) {
         Alert.alert(
           'Destination Required',
-          `Create another ${txn.currency} account to convert this transaction into a transfer.`
+          `Create another ${resolvedAccountCurrency} account to convert this transaction into a transfer.`
         );
         return;
       }
@@ -167,6 +180,24 @@ export default function TransactionDetailScreen() {
       if (applyUpdate({ amount: parsed })) setActiveField(null);
       return;
     }
+    if (activeField === 'exchange_rate') {
+      const parsed = parseFloat(raw.replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert('Invalid Rate', 'Please enter a valid positive conversion rate.');
+        return;
+      }
+      if (applyUpdate({ exchangeRate: parsed })) setActiveField(null);
+      return;
+    }
+    if (activeField === 'converted_amount') {
+      const parsed = parseFloat(raw.replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert('Invalid Converted Amount', 'Please enter a valid positive converted amount.');
+        return;
+      }
+      if (applyUpdate({ convertedAmount: parsed })) setActiveField(null);
+      return;
+    }
     if (activeField === 'payee') {
       if (applyUpdate({ payee: raw.trim() || null })) setActiveField(null);
       return;
@@ -219,7 +250,7 @@ export default function TransactionDetailScreen() {
         prefillOpen: '1',
         prefillNonce: String(Date.now()),
         prefillType: txn.type,
-        prefillAmount: String(txn.amount),
+        prefillAmount: String(txn.converted_amount || txn.amount),
         prefillAccountId: txn.account_id,
         prefillToAccountId: txn.to_account_id || '',
         prefillCategoryId: txn.category_id || '',
@@ -227,6 +258,7 @@ export default function TransactionDetailScreen() {
         prefillNote: txn.note || '',
         prefillStartDate: nextDate,
         prefillTime: txn.time || '',
+        prefillSourceTransactionId: txn.id,
       },
     });
   };
@@ -249,10 +281,10 @@ export default function TransactionDetailScreen() {
   const pickerAccounts = useMemo(() => {
     if (!txn) return accounts;
     if (accountPickerMode === 'to') {
-      return accounts.filter((a) => a.id !== txn.account_id && a.currency === txn.currency);
+      return accounts.filter((a) => a.id !== txn.account_id && a.currency === resolvedAccountCurrency);
     }
     return accounts;
-  }, [accounts, accountPickerMode, txn]);
+  }, [accounts, accountPickerMode, txn, resolvedAccountCurrency]);
 
   if (!txn) {
     return (
@@ -265,6 +297,7 @@ export default function TransactionDetailScreen() {
   }
 
   const isTransfer = txn.type === 'transfer';
+  const isForeign = !isTransfer && isCrossCurrency(txn.currency, resolvedAccountCurrency);
   const appearance = getTransactionAppearance(txn.type, {
     categoryIcon: txn.category_icon || '📦',
   });
@@ -314,6 +347,13 @@ export default function TransactionDetailScreen() {
               <Text style={[styles.heroAmount, { color: appearance.amountColor }]}>
                 {sign} {txn.currency} {formatMoney(Number(txn.amount))}
               </Text>
+              {isForeign ? (
+                <Text style={styles.heroConverted}>
+                  = {resolvedAccountCurrency} {formatMoney(Number(txn.converted_amount))} • 1{' '}
+                  {txn.currency} = {formatExchangeRate(Number(txn.exchange_rate))}{' '}
+                  {resolvedAccountCurrency}
+                </Text>
+              ) : null}
               <Text style={styles.tapHint}>Tap amount to edit</Text>
             </Pressable>
 
@@ -369,7 +409,26 @@ export default function TransactionDetailScreen() {
               </Text>
             </Pressable>
 
-            <DetailRow label="Currency" value={txn.currency} />
+            <DetailRow
+              label="Currency"
+              value={txn.currency}
+              onPress={isTransfer ? undefined : () => setCurrencyModalVisible(true)}
+            />
+
+            {isForeign ? (
+              <>
+                <DetailRow
+                  label="Conversion Rate"
+                  value={`1 ${txn.currency} = ${formatExchangeRate(Number(txn.exchange_rate))} ${resolvedAccountCurrency}`}
+                  onPress={() => setActiveField('exchange_rate')}
+                />
+                <DetailRow
+                  label={`Converted (${resolvedAccountCurrency})`}
+                  value={`${resolvedAccountCurrency} ${formatMoney(Number(txn.converted_amount))}`}
+                  onPress={() => setActiveField('converted_amount')}
+                />
+              </>
+            ) : null}
 
             {parsedTags.length > 0 ? (
               <DetailRow label="Tags" value={parsedTags.join(', ')} />
@@ -455,30 +514,66 @@ export default function TransactionDetailScreen() {
         title={
           activeField === 'amount'
             ? 'Edit Amount'
-            : activeField === 'payee'
-              ? 'Edit Payee'
-              : 'Edit Note'
+            : activeField === 'exchange_rate'
+              ? `Conversion Rate (1 ${txn.currency} → ${resolvedAccountCurrency})`
+              : activeField === 'converted_amount'
+                ? `Converted Amount (${resolvedAccountCurrency})`
+                : activeField === 'payee'
+                  ? 'Edit Payee'
+                  : 'Edit Note'
         }
         initialValue={
           activeField === 'amount'
             ? String(txn.amount)
-            : activeField === 'payee'
-              ? txn.payee || ''
-              : txn.note || ''
+            : activeField === 'exchange_rate'
+              ? formatExchangeRate(Number(txn.exchange_rate))
+              : activeField === 'converted_amount'
+                ? String(txn.converted_amount)
+                : activeField === 'payee'
+                  ? txn.payee || ''
+                  : txn.note || ''
         }
-        prefix={activeField === 'amount' ? txn.currency : undefined}
-        keyboardType={activeField === 'amount' ? 'decimal-pad' : 'default'}
+        prefix={
+          activeField === 'amount'
+            ? txn.currency
+            : activeField === 'converted_amount'
+              ? resolvedAccountCurrency
+              : activeField === 'exchange_rate'
+                ? `1 ${txn.currency} =`
+                : undefined
+        }
+        keyboardType={
+          activeField === 'amount' ||
+          activeField === 'exchange_rate' ||
+          activeField === 'converted_amount'
+            ? 'decimal-pad'
+            : 'default'
+        }
         multiline={activeField === 'note'}
-        allowClear={activeField !== 'amount'}
+        allowClear={activeField === 'payee' || activeField === 'note'}
         placeholder={
           activeField === 'amount'
             ? '0.00'
-            : activeField === 'payee'
-              ? 'Enter payee or merchant'
-              : 'Add a note...'
+            : activeField === 'exchange_rate'
+              ? 'e.g. 2.72'
+              : activeField === 'converted_amount'
+                ? '0.00'
+                : activeField === 'payee'
+                  ? 'Enter payee or merchant'
+                  : 'Add a note...'
         }
         onSave={handleSaveField}
         onClose={() => setActiveField(null)}
+      />
+
+      <CurrencyPickerModal
+        visible={currencyModalVisible}
+        selectedCurrency={txn.currency}
+        existingCurrencies={accounts.map((a) => a.currency)}
+        isoCountryCode={loc.isoCountryCode}
+        title="Transaction Currency"
+        onSelect={(code) => applyUpdate({ currency: code })}
+        onClose={() => setCurrencyModalVisible(false)}
       />
     </SafeAreaView>
   );
@@ -535,6 +630,12 @@ const styles = StyleSheet.create({
   heroAmount: {
     fontSize: 30,
     fontWeight: '800',
+  },
+  heroConverted: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#007AFF',
+    marginTop: 4,
   },
   tapHint: {
     fontSize: 11,

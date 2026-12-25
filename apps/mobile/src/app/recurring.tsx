@@ -60,6 +60,7 @@ export default function RecurringTransactionsScreen() {
     prefillNote?: string;
     prefillStartDate?: string;
     prefillTime?: string;
+    prefillSourceTransactionId?: string;
   }>();
   const lastPrefillKeyRef = useRef<string | null>(null);
   const selectedRuleIdRef = useRef<string | null>(null);
@@ -148,6 +149,7 @@ export default function RecurringTransactionsScreen() {
       note: params.prefillNote,
       startDate: params.prefillStartDate,
       scheduledTime: params.prefillTime,
+      sourceTransactionId: params.prefillSourceTransactionId || undefined,
     });
     setEditorVisible(true);
   }, [params]);

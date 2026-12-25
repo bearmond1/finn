@@ -19,6 +19,8 @@ export const JOINED_CSV_COLUMNS = [
   'type',
   'amount',
   'currency',
+  'exchange_rate',
+  'converted_amount',
   'account_id',
   'account_name',
   'account_type',
@@ -65,6 +67,8 @@ export interface JoinedExportTransactionRow {
   type: TransactionType;
   amount: number;
   currency: string;
+  exchange_rate?: number;
+  converted_amount?: number;
   account_id: string;
   account_name: string;
   account_type: AccountType;
@@ -169,6 +173,8 @@ export interface NormalizedImportTransaction {
   type: TransactionType;
   amount: number;
   currency: string;
+  exchange_rate: number;
+  converted_amount: number;
   account_id: string;
   to_account_id: string | null;
   category_id: string | null;
@@ -225,6 +231,8 @@ export function serializeJoinedCsv(rows: JoinedExportTransactionRow[]): string {
       type: r.type,
       amount: r.amount,
       currency: r.currency,
+      exchange_rate: r.exchange_rate ?? 1,
+      converted_amount: r.converted_amount ?? r.amount,
       account_id: r.account_id,
       account_name: r.account_name,
       account_type: r.account_type,
@@ -800,11 +808,33 @@ export function buildNormalizedImportPlan(opts: {
     const lat = asNum(row.latitude);
     const lon = asNum(row.longitude);
 
+    const rawTxnCurrency = asStr(row.currency).toUpperCase().slice(0, 3);
+    const txnCurrency =
+      txnType === 'transfer' || !rawTxnCurrency ? account.currency : rawTxnCurrency;
+    let exchangeRate = 1.0;
+    let convertedAmount = absAmount;
+    if (txnCurrency !== account.currency) {
+      const rawRate = asNum(row.exchange_rate);
+      const rawConverted = asNum(row.converted_amount);
+      if (rawRate !== null && rawRate > 0 && rawConverted !== null && rawConverted > 0) {
+        exchangeRate = Math.round(rawRate * 1_000_000) / 1_000_000;
+        convertedAmount = Math.round(rawConverted * 100) / 100;
+      } else if (rawConverted !== null && rawConverted > 0) {
+        convertedAmount = Math.round(rawConverted * 100) / 100;
+        exchangeRate = Math.round((convertedAmount / absAmount) * 1_000_000) / 1_000_000;
+      } else if (rawRate !== null && rawRate > 0) {
+        exchangeRate = Math.round(rawRate * 1_000_000) / 1_000_000;
+        convertedAmount = Math.round(absAmount * exchangeRate * 100) / 100;
+      }
+    }
+
     transactions.push({
       id: txnId,
       type: txnType,
       amount: absAmount,
-      currency: account.currency,
+      currency: txnCurrency,
+      exchange_rate: exchangeRate,
+      converted_amount: convertedAmount,
       account_id: account.id,
       to_account_id: toAccountId,
       category_id: categoryId,

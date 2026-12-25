@@ -24,6 +24,7 @@ import {
   getDefaultCategory,
   getLastActiveAccount,
   getSystemTimezoneString,
+  linkTransactionToRecurring,
   listTopUsedCategories,
   updateRecurringTransaction,
 } from '@/db/repo';
@@ -55,6 +56,7 @@ export interface RecurringPrefill {
   note?: string;
   startDate?: string;
   scheduledTime?: string;
+  sourceTransactionId?: string;
 }
 
 interface RecurringEditorModalProps {
@@ -254,7 +256,7 @@ export function RecurringEditorModal({
           autoSubmit,
         });
       } else {
-        createRecurringTransaction({
+        const createdRule = createRecurringTransaction({
           amount,
           type,
           accountId: selectedAccount.id,
@@ -269,6 +271,9 @@ export function RecurringEditorModal({
           timezone: getSystemTimezoneString(),
           autoSubmit,
         });
+        if (prefill?.sourceTransactionId) {
+          linkTransactionToRecurring(prefill.sourceTransactionId, createdRule.id);
+        }
       }
       onSaved();
       onClose();

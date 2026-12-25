@@ -189,6 +189,8 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     type: TransactionType;
     amount: number;
     currency: string;
+    exchange_rate: number;
+    converted_amount: number;
     account_id: string;
     account_name: string;
     account_type: AccountType;
@@ -233,6 +235,8 @@ export function buildJoinedExportBundle(): ExportBundleJson {
        t.type,
        t.amount,
        t.currency,
+       t.exchange_rate,
+       t.converted_amount,
        t.account_id,
        a.name AS account_name,
        a.type AS account_type,
@@ -296,6 +300,8 @@ export function buildJoinedExportBundle(): ExportBundleJson {
       type: r.type,
       amount: r.amount,
       currency: r.currency,
+      exchange_rate: r.exchange_rate,
+      converted_amount: r.converted_amount,
       account_id: r.account_id,
       account_name: r.account_name,
       account_type: r.account_type,
@@ -589,13 +595,14 @@ export function importTransactionsFromText(
              account_id, to_account_id, category_id, date, time, timezone, timestamp_unix,
              payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
              created_at, updated_at, is_deleted
-           ) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0);`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0);`,
           [
             txn.id,
             txn.type,
             txn.amount,
             txn.currency,
-            txn.amount,
+            txn.exchange_rate,
+            txn.converted_amount,
             txn.account_id,
             txn.to_account_id,
             txn.category_id,
@@ -753,12 +760,12 @@ export function importTransactionsFromText(
              account_id, to_account_id, category_id, date, time, timezone, timestamp_unix,
              payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
              created_at, updated_at, is_deleted
-           ) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0)
            ON CONFLICT(id) DO UPDATE SET
              type = excluded.type,
              amount = excluded.amount,
              currency = excluded.currency,
-             exchange_rate = 1.0,
+             exchange_rate = excluded.exchange_rate,
              converted_amount = excluded.converted_amount,
              account_id = excluded.account_id,
              to_account_id = excluded.to_account_id,
@@ -781,7 +788,8 @@ export function importTransactionsFromText(
             txn.type,
             txn.amount,
             txn.currency,
-            txn.amount,
+            txn.exchange_rate,
+            txn.converted_amount,
             txn.account_id,
             txn.to_account_id,
             txn.category_id,

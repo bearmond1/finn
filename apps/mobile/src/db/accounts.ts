@@ -44,8 +44,8 @@ function getAccountDeltasMap(): Map<string, number> {
     `SELECT
        account_id,
        COALESCE(SUM(CASE
-         WHEN type = 'income' THEN amount
-         WHEN type IN ('expense', 'transfer') THEN -amount
+         WHEN type = 'income' THEN converted_amount
+         WHEN type IN ('expense', 'transfer') THEN -converted_amount
          ELSE 0
        END), 0) as net
      FROM transactions
@@ -59,7 +59,7 @@ function getAccountDeltasMap(): Map<string, number> {
   const inRows = db.getAllSync<{ to_account_id: string; transfer_in: number }>(
     `SELECT
        to_account_id,
-       COALESCE(SUM(amount), 0) as transfer_in
+       COALESCE(SUM(converted_amount), 0) as transfer_in
      FROM transactions
      WHERE is_deleted = 0 AND type = 'transfer' AND to_account_id IS NOT NULL
      GROUP BY to_account_id;`
@@ -76,9 +76,9 @@ export function calculateAccountBalance(accountId: string, initialBalance: numbe
   const row = db.getFirstSync<{ net: number }>(
     `SELECT
        COALESCE(SUM(CASE
-         WHEN account_id = ? AND type = 'income' THEN amount
-         WHEN account_id = ? AND type IN ('expense', 'transfer') THEN -amount
-         WHEN to_account_id = ? AND type = 'transfer' THEN amount
+         WHEN account_id = ? AND type = 'income' THEN converted_amount
+         WHEN account_id = ? AND type IN ('expense', 'transfer') THEN -converted_amount
+         WHEN to_account_id = ? AND type = 'transfer' THEN converted_amount
          ELSE 0
        END), 0) as net
      FROM transactions

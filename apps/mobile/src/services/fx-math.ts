@@ -78,3 +78,51 @@ export function convertToBaseCurrency(
 
   return amount;
 }
+
+export function roundRate(rate: number): number {
+  if (!Number.isFinite(rate) || rate <= 0) return 1;
+  return Math.round(rate * 1_000_000) / 1_000_000;
+}
+
+export function isCrossCurrency(
+  txnCurrency: string | null | undefined,
+  accountCurrency: string | null | undefined
+): boolean {
+  if (!txnCurrency || !accountCurrency) return false;
+  return txnCurrency.trim().toUpperCase() !== accountCurrency.trim().toUpperCase();
+}
+
+/**
+ * Returns `1 fromCurrency = rate * toCurrency` using `ratesForToCurrency`
+ * (where `ratesForToCurrency` maps `1 toCurrency -> rates[code] units of code`).
+ */
+export function getExchangeRateBetween(
+  fromCurrency: string,
+  toCurrency: string,
+  ratesForToCurrency: Record<string, number>
+): number {
+  const from = fromCurrency.trim().toUpperCase();
+  const to = toCurrency.trim().toUpperCase();
+  if (!from || !to || from === to) return 1;
+  const convertedOne = convertToBaseCurrency(1, from, to, ratesForToCurrency);
+  return roundRate(convertedOne > 0 ? convertedOne : 1);
+}
+
+export function computeConvertedAmount(amount: number, exchangeRate: number): number {
+  if (!Number.isFinite(amount) || !Number.isFinite(exchangeRate)) return 0;
+  return Math.round(amount * exchangeRate * 100) / 100;
+}
+
+export function computeExchangeRate(amount: number, convertedAmount: number): number {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(convertedAmount) || convertedAmount <= 0) {
+    return 1;
+  }
+  return roundRate(convertedAmount / amount);
+}
+
+export function formatExchangeRate(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return '1';
+  const rounded = roundRate(rate);
+  if (rounded >= 100) return String(Math.round(rounded * 100) / 100);
+  return rounded.toFixed(6).replace(/\.?0+$/, '');
+}

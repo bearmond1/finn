@@ -24,6 +24,12 @@ import {
   getLocationSnapshot,
   type LocationSnapshot,
 } from '@/services/location';
+import { getCachedOrFallbackRates, getExchangeRates } from '@/services/exchange-rates';
+import {
+  computeConvertedAmount,
+  getExchangeRateBetween,
+  isCrossCurrency,
+} from '@/services/fx-math';
 import { getErrorMessage } from '@/utils/errors';
 
 interface PredictedSnapshot {
@@ -48,6 +54,7 @@ interface AddScreenDraft {
   lastParamAccountId?: string;
   type: TransactionType;
   amountStr: string;
+  txnCurrency: string | null;
   payee: string;
   note: string;
   accountId: string | null;
@@ -66,6 +73,7 @@ const INITIAL_DRAFT: AddScreenDraft = {
   lastParamAccountId: undefined,
   type: 'expense',
   amountStr: '',
+  txnCurrency: null,
   payee: '',
   note: '',
   accountId: null,
@@ -103,6 +111,9 @@ export function useAddTransactionDraft(
   const typeRef = useRef<TransactionType>(savedDraft.type);
 
   const [amountStr, setAmountStrState] = useState(savedDraft.amountStr);
+  const [txnCurrency, setTxnCurrencyState] = useState<string | null>(savedDraft.txnCurrency);
+  const [fxRates, setFxRates] = useState<Record<string, number>>({});
+  const fxReqSeqRef = useRef(0);
   const [payee, setPayeeState] = useState(savedDraft.payee);
   const [note, setNoteState] = useState(savedDraft.note);
 
@@ -138,6 +149,12 @@ export function useAddTransactionDraft(
   const setAmountStr = useCallback((next: string) => {
     savedDraft.amountStr = next;
     setAmountStrState(next);
+  }, []);
+
+  const setTxnCurrency = useCallback((next: string | null) => {
+    const clean = next ? next.trim().toUpperCase() : null;
+    savedDraft.txnCurrency = clean;
+    setTxnCurrencyState(clean);
   }, []);
 
   const setPayee = useCallback((next: string) => {
@@ -181,6 +198,57 @@ export function useAddTransactionDraft(
     const val = parseFloat(amountStr.replace(',', '.'));
     return Number.isFinite(val) && val > 0 ? val : null;
   }, [amountStr]);
+
+  const effectiveCurrency = useMemo(() => {
+    if (type === 'transfer') return selectedAccount?.currency ?? 'USD';
+    return txnCurrency || selectedAccount?.currency || 'USD';
+  }, [type, txnCurrency, selectedAccount]);
+
+  const isForeignCurrency = useMemo(
+    () => type !== 'transfer' && isCrossCurrency(effectiveCurrency, selectedAccount?.currency),
+    [type, effectiveCurrency, selectedAccount]
+  );
+
+  useEffect(() => {
+    if (!selectedAccount) return;
+    const accCurr = selectedAccount.currency.toUpperCase();
+    const cached = getCachedOrFallbackRates(accCurr);
+    setFxRates(cached.rates);
+
+    if (isForeignCurrency) {
+      const seq = ++fxReqSeqRef.current;
+      getExchangeRates(accCurr)
+        .then((res) => {
+          if (seq === fxReqSeqRef.current) {
+            setFxRates(res.rates);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [selectedAccount, isForeignCurrency]);
+
+  const exchangeRate = useMemo(() => {
+    if (!isForeignCurrency || !selectedAccount) return 1;
+    return getExchangeRateBetween(effectiveCurrency, selectedAccount.currency, fxRates);
+  }, [isForeignCurrency, selectedAccount, effectiveCurrency, fxRates]);
+
+  const convertedAmount = useMemo(() => {
+    if (parsedAmount === null) return null;
+    if (!isForeignCurrency) return parsedAmount;
+    return computeConvertedAmount(parsedAmount, exchangeRate);
+  }, [parsedAmount, isForeignCurrency, exchangeRate]);
+
+  const handleSelectCurrency = useCallback(
+    (code: string) => {
+      const up = code.trim().toUpperCase();
+      if (selectedAccount && up === selectedAccount.currency.toUpperCase()) {
+        setTxnCurrency(null);
+      } else {
+        setTxnCurrency(up);
+      }
+    },
+    [selectedAccount, setTxnCurrency]
+  );
 
   const runWeightedPrediction = useCallback(
     (opts: {
@@ -498,6 +566,7 @@ export function useAddTransactionDraft(
       savedDraft.categoryManuallyPicked = false;
       lastAmountGuessedRef.current = '';
       setSelectedAccount(acc);
+      setTxnCurrency(null);
 
       if (typeRef.current === 'transfer') {
         const nextTarget = accounts.find((a) => a.id !== acc.id && a.currency === acc.currency);
@@ -543,6 +612,7 @@ export function useAddTransactionDraft(
       setTopCategories(listTopUsedCategories(newType, 8));
 
       if (newType === 'transfer') {
+        setTxnCurrency(null);
         setGuessHint(null);
         setAmountPills([]);
         if (selectedAccount) {
@@ -631,6 +701,7 @@ export function useAddTransactionDraft(
     categoryManuallyPickedRef.current = false;
     lastAmountGuessedRef.current = '';
     setAmountStr('');
+    setTxnCurrency(null);
     setPayee('');
     setNote('');
     setCustomDateTime(null);
@@ -677,6 +748,9 @@ export function useAddTransactionDraft(
       const created = createTransaction({
         amount,
         type,
+        currency: effectiveCurrency,
+        exchangeRate: isForeignCurrency ? exchangeRate : undefined,
+        convertedAmount: isForeignCurrency && convertedAmount !== null ? convertedAmount : undefined,
         accountId: selectedAccount.id,
         toAccountId: type === 'transfer' ? toAccount?.id : null,
         categoryId: type === 'transfer' ? null : selectedCategory?.id,
@@ -779,7 +853,11 @@ export function useAddTransactionDraft(
     }
   }, [
     amountStr,
+    convertedAmount,
     customDateTime,
+    effectiveCurrency,
+    exchangeRate,
+    isForeignCurrency,
     note,
     onInvalidAmountFocus,
     onSavedSuccess,
@@ -826,6 +904,11 @@ export function useAddTransactionDraft(
     amountStr,
     setAmountStr,
     parsedAmount,
+    effectiveCurrency,
+    isForeignCurrency,
+    exchangeRate,
+    convertedAmount,
+    handleSelectCurrency,
     amountPills,
     payee,
     setPayee,

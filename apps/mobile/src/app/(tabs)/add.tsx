@@ -19,11 +19,13 @@ import { AmountPillsRow } from '@/components/add/amount-pills-row';
 import { LiveTimestampBadge } from '@/components/add/live-timestamp-badge';
 import { SwipeAmountCard } from '@/components/add/swipe-amount-card';
 import { CategoryTreeModal } from '@/components/category-tree-modal';
+import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
 import { TypeSwitcher } from '@/components/ui/type-switcher';
 import { MIN_LOCATION_GUESS_MATCHES } from '@/db/predictions-math';
 import { useAddTransactionDraft } from '@/hooks/use-add-transaction-draft';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
+import { formatExchangeRate } from '@/services/fx-math';
 import {
   getLocationSnapshot,
   NEARBY_RADIUS_METERS,
@@ -35,6 +37,7 @@ import {
   getCurrentTimeString,
   getSystemTimezoneString,
 } from '@/utils/datetime';
+import { formatMoney } from '@/utils/format';
 
 const SWIPE_SAVE_THRESHOLD = -80;
 
@@ -46,6 +49,7 @@ export default function AddTransactionScreen() {
 
   const [treeModalVisible, setTreeModalVisible] = useState(false);
   const [dateTimeModalVisible, setDateTimeModalVisible] = useState(false);
+  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [swipeX] = useState(() => new Animated.Value(0));
   const [swipeReady, setSwipeReady] = useState(false);
 
@@ -224,7 +228,20 @@ export default function AddTransactionScreen() {
           <TypeSwitcher value={draft.type} onChange={draft.handleTypeChange} />
 
           <SwipeAmountCard
-            currencyLabel={draft.selectedAccount ? draft.selectedAccount.currency : '$'}
+            currencyLabel={draft.selectedAccount ? draft.effectiveCurrency : '$'}
+            onPressCurrency={
+              draft.type === 'transfer' || !draft.selectedAccount
+                ? undefined
+                : () => setCurrencyModalVisible(true)
+            }
+            isForeignCurrency={draft.isForeignCurrency}
+            conversionPreview={
+              draft.isForeignCurrency && draft.selectedAccount
+                ? draft.convertedAmount !== null
+                  ? `≈ ${draft.selectedAccount.currency} ${formatMoney(draft.convertedAmount)} • 1 ${draft.effectiveCurrency} = ${formatExchangeRate(draft.exchangeRate)} ${draft.selectedAccount.currency}`
+                  : `1 ${draft.effectiveCurrency} = ${formatExchangeRate(draft.exchangeRate)} ${draft.selectedAccount.currency}`
+                : null
+            }
             amountStr={draft.amountStr}
             onChangeAmount={draft.setAmountStr}
             hasValidAmount={draft.parsedAmount !== null}
@@ -407,6 +424,16 @@ export default function AddTransactionScreen() {
         onConfirm={(val) => draft.setCustomDateTime(val)}
         onResetToNow={() => draft.setCustomDateTime(null)}
         onClose={() => setDateTimeModalVisible(false)}
+      />
+
+      <CurrencyPickerModal
+        visible={currencyModalVisible}
+        selectedCurrency={draft.effectiveCurrency}
+        existingCurrencies={draft.accounts.map((a) => a.currency)}
+        isoCountryCode={loc.isoCountryCode}
+        title="Transaction Currency"
+        onSelect={draft.handleSelectCurrency}
+        onClose={() => setCurrencyModalVisible(false)}
       />
     </SafeAreaView>
   );

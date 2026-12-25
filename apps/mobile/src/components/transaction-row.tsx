@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Transaction } from '@/db/types';
+import { isCrossCurrency } from '@/services/fx-math';
 import { formatMoney } from '@/utils/format';
 import { getTransactionAppearance, getTransactionTitle } from '@/utils/transaction-display';
 
@@ -30,6 +31,9 @@ export const TransactionRow = React.memo(function TransactionRow({
   const title = getTransactionTitle(transaction, perspectiveAccountId);
   const timeText = transaction.time ? ` • ${transaction.time.slice(0, 5)}` : '';
   const showAccountName = !perspectiveAccountId && Boolean(transaction.account_name);
+  const isForeign =
+    transaction.type !== 'transfer' &&
+    isCrossCurrency(transaction.currency, transaction.account_currency);
 
   return (
     <Pressable
@@ -56,10 +60,18 @@ export const TransactionRow = React.memo(function TransactionRow({
         </Text>
       </View>
 
-      <Text style={[compact ? styles.compactAmount : styles.amount, { color: appearance.amountColor }]}>
-        {appearance.sign}
-        {formatMoney(transaction.amount)} {transaction.currency}
-      </Text>
+      <View style={styles.amountCol}>
+        <Text
+          style={[compact ? styles.compactAmount : styles.amount, { color: appearance.amountColor }]}>
+          {appearance.sign}
+          {formatMoney(transaction.amount)} {transaction.currency}
+        </Text>
+        {isForeign && transaction.account_currency ? (
+          <Text style={styles.convertedSub}>
+            ≈ {formatMoney(transaction.converted_amount)} {transaction.account_currency}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 });
@@ -122,6 +134,9 @@ const styles = StyleSheet.create({
     color: '#868E96',
     marginTop: 2,
   },
+  amountCol: {
+    alignItems: 'flex-end',
+  },
   amount: {
     fontSize: 15,
     fontWeight: '700',
@@ -129,5 +144,11 @@ const styles = StyleSheet.create({
   compactAmount: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  convertedSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6C757D',
+    marginTop: 2,
   },
 });

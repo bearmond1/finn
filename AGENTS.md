@@ -39,10 +39,9 @@ tests/                        # Fast, zero-dependency pytest test suite
 
 1. **NO SQLAlchemy or Alembic**:
    - Both local and server use raw SQL and custom migration runners. Do not introduce an ORM.
-2. **Single Currency per Account**:
-   - Every transaction currency MUST match its account currency.
-   - Cross-currency transactions on a single account are blocked.
-   - `exchange_rate` is always 1.0, and `converted_amount` always equals `amount`.
+2. **Account Currency & Cross-Currency Transactions**:
+   - **Desktop CLI (`finncore`)**: Every transaction currency matches its account currency (`exchange_rate = 1.0`, `converted_amount = amount`).
+   - **Mobile (`apps/mobile`)**: Expense/income transactions may use a different currency from the selected account; each transaction stores `amount` (typed in `currency`), `exchange_rate` (`1 txn.currency = rate account.currency`), and `converted_amount` (in `account.currency`). Account balances, pie chart, spending trend, and SMS reconciliation sum `converted_amount`. Transfers remain strictly same-currency between source and destination accounts. Regular same-currency transactions store `exchange_rate = 1.0`, `converted_amount = amount` and hide conversion fields in UI.
 3. **Single-Active-Device Sync Protocol (OD-4)**:
    - On `push`: local records overwrite server records if `updated_at` is newer or equal.
    - If another device pushed since the last local pull, server returns `409 Conflict` unless `--force` is set.

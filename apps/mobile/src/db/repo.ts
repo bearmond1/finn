@@ -27,6 +27,7 @@ export {
   getTransaction,
   createTransaction,
   updateTransaction,
+  linkTransactionToRecurring,
   deleteTransaction,
   type ExpenseCategoryRow,
   type TransactionSortOption,

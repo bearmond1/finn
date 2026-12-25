@@ -98,7 +98,7 @@ export function listMatchableTransactionsForAccount(accountId: string): {
     timestamp_unix: number;
     payee: string | null;
   }>(
-    `SELECT id, type, account_id, to_account_id, amount, date, time, timestamp_unix, payee
+    `SELECT id, type, account_id, to_account_id, converted_amount as amount, date, time, timestamp_unix, payee
      FROM transactions
      WHERE (account_id = ? OR to_account_id = ?) AND is_deleted = 0
      ORDER BY timestamp_unix ASC;`,
@@ -565,6 +565,9 @@ export function acceptSmsSuggestion(id: string): Transaction {
       account_id: string;
       type: TransactionType;
       amount: number;
+      currency: string;
+      original_amount: number | null;
+      original_currency: string | null;
       category_id: string | null;
       date: string;
       time: string;
@@ -582,10 +585,19 @@ export function acceptSmsSuggestion(id: string): Transaction {
       throw new Error('This SMS suggestion has already been processed.');
     }
 
+    const hasForeignOriginal =
+      row.type !== 'transfer' &&
+      row.original_amount != null &&
+      Number(row.original_amount) > 0 &&
+      Boolean(row.original_currency) &&
+      row.original_currency!.toUpperCase() !== row.currency.toUpperCase();
+
     txn = createTransaction({
       accountId: row.account_id,
       type: row.type,
-      amount: Number(row.amount),
+      amount: hasForeignOriginal ? Number(row.original_amount) : Number(row.amount),
+      currency: hasForeignOriginal ? row.original_currency!.toUpperCase() : row.currency,
+      convertedAmount: hasForeignOriginal ? Number(row.amount) : undefined,
       categoryId: row.category_id || null,
       date: row.date,
       time: row.time,

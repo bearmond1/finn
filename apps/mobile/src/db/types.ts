@@ -59,6 +59,7 @@ export interface Transaction {
   is_deleted: boolean;
   // Joins
   account_name?: string;
+  account_currency?: string;
   to_account_name?: string | null;
   category_name?: string;
   category_icon?: string;

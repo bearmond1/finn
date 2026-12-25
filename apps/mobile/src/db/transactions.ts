@@ -3,6 +3,13 @@ import { getDatabase, generateUUID } from './sqlite';
 import { Account, Transaction, TransactionType } from './types';
 import { getAccount, getLastActiveAccount, validateTransferAccounts } from './accounts';
 import { buildCategoryPathMap, getDefaultCategory, listCategoriesRaw } from './categories';
+import { getCachedOrFallbackRates } from '@/services/exchange-rates';
+import {
+  computeConvertedAmount,
+  computeExchangeRate,
+  getExchangeRateBetween,
+  roundRate,
+} from '@/services/fx-math';
 import {
   computeTimestampUnix,
   getCurrentDateString,
@@ -12,6 +19,7 @@ import {
   isValidYmd,
   normalizeTimeString,
 } from '@/utils/datetime';
+import { round2 } from '@/utils/format';
 
 export interface ExpenseCategoryRow {
   category_id: string | null;
@@ -61,6 +69,7 @@ const TXN_SELECT_SQL = `
   SELECT
     t.*,
     a.name as account_name,
+    a.currency as account_currency,
     ta.name as to_account_name,
     c.name as category_name,
     c.icon as category_icon
@@ -160,9 +169,9 @@ function buildSortOrderBy(sort: TransactionSortOption): string {
     case 'date_asc':
       return 'ORDER BY t.timestamp_unix ASC, t.created_at ASC';
     case 'amount_desc':
-      return 'ORDER BY t.amount DESC, t.timestamp_unix DESC';
+      return 'ORDER BY t.converted_amount DESC, t.timestamp_unix DESC';
     case 'amount_asc':
-      return 'ORDER BY t.amount ASC, t.timestamp_unix DESC';
+      return 'ORDER BY t.converted_amount ASC, t.timestamp_unix DESC';
     case 'payee_asc':
       return `ORDER BY
         CASE WHEN TRIM(COALESCE(t.payee, '')) = '' THEN 1 ELSE 0 END ASC,
@@ -207,17 +216,17 @@ export function summarizeFilteredTransactions(
     txn_count: number;
   }>(
     `SELECT
-       t.currency,
-       SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END) AS income_sum,
-       SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END) AS expense_sum,
-       SUM(CASE WHEN t.type = 'transfer' THEN t.amount ELSE 0 END) AS transfer_sum,
+       COALESCE(a.currency, t.currency) AS currency,
+       SUM(CASE WHEN t.type = 'income' THEN t.converted_amount ELSE 0 END) AS income_sum,
+       SUM(CASE WHEN t.type = 'expense' THEN t.converted_amount ELSE 0 END) AS expense_sum,
+       SUM(CASE WHEN t.type = 'transfer' THEN t.converted_amount ELSE 0 END) AS transfer_sum,
        COUNT(*) AS txn_count
      FROM transactions t
      LEFT JOIN accounts a ON t.account_id = a.id
      LEFT JOIN accounts ta ON t.to_account_id = ta.id
      LEFT JOIN categories c ON t.category_id = c.id
      ${whereSql}
-     GROUP BY t.currency;`,
+     GROUP BY COALESCE(a.currency, t.currency);`,
     params
   );
 
@@ -263,12 +272,13 @@ export function listExpensesInRange(
        COALESCE(c.name, 'Other') as category_name,
        c.icon as category_icon,
        c.color as category_color,
-       t.currency,
-       SUM(t.amount) as total_amount
+       COALESCE(a.currency, t.currency) as currency,
+       SUM(t.converted_amount) as total_amount
      FROM transactions t
+     LEFT JOIN accounts a ON t.account_id = a.id
      LEFT JOIN categories c ON t.category_id = c.id
      ${where}
-     GROUP BY t.category_id, COALESCE(c.name, 'Other'), c.icon, c.color, t.currency;`,
+     GROUP BY t.category_id, COALESCE(c.name, 'Other'), c.icon, c.color, COALESCE(a.currency, t.currency);`,
     params
   );
 
@@ -334,6 +344,9 @@ export function getTransaction(id: string): Transaction | null {
 export function createTransaction(data: {
   amount: number;
   type?: TransactionType;
+  currency?: string;
+  exchangeRate?: number;
+  convertedAmount?: number;
   accountId?: string;
   toAccountId?: string | null;
   categoryId?: string | null;
@@ -375,6 +388,37 @@ export function createTransaction(data: {
     categoryId = defaultCat ? defaultCat.id : null;
   }
 
+  const accCurrency = account.currency.toUpperCase();
+  const requestedCurrency = data.currency ? data.currency.trim().toUpperCase() : accCurrency;
+  const txnCurrency = type === 'transfer' || !requestedCurrency ? accCurrency : requestedCurrency;
+
+  let exchangeRate = 1.0;
+  let convertedAmount = data.amount;
+
+  if (txnCurrency !== accCurrency) {
+    const hasExplicitRate =
+      data.exchangeRate !== undefined && Number.isFinite(data.exchangeRate) && data.exchangeRate > 0;
+    const hasExplicitConverted =
+      data.convertedAmount !== undefined &&
+      Number.isFinite(data.convertedAmount) &&
+      data.convertedAmount > 0;
+
+    if (hasExplicitRate && hasExplicitConverted) {
+      exchangeRate = roundRate(data.exchangeRate!);
+      convertedAmount = round2(data.convertedAmount!);
+    } else if (hasExplicitConverted) {
+      convertedAmount = round2(data.convertedAmount!);
+      exchangeRate = computeExchangeRate(data.amount, convertedAmount);
+    } else if (hasExplicitRate) {
+      exchangeRate = roundRate(data.exchangeRate!);
+      convertedAmount = computeConvertedAmount(data.amount, exchangeRate);
+    } else {
+      const fx = getCachedOrFallbackRates(accCurrency);
+      exchangeRate = getExchangeRateBetween(txnCurrency, accCurrency, fx.rates);
+      convertedAmount = computeConvertedAmount(data.amount, exchangeRate);
+    }
+  }
+
   const now = new Date();
   const dateStr =
     data.date && isValidYmd(data.date) ? data.date.trim() : getCurrentDateString(now);
@@ -400,7 +444,7 @@ export function createTransaction(data: {
       payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
       created_at, updated_at, is_deleted
     ) VALUES (
-      ?, ?, ?, ?, 1.0, ?,
+      ?, ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?, NULL, ?, ?, ?, ?,
@@ -410,8 +454,9 @@ export function createTransaction(data: {
       id,
       type,
       data.amount,
-      account.currency,
-      data.amount,
+      txnCurrency,
+      exchangeRate,
+      convertedAmount,
       account.id,
       toAccountId,
       categoryId,
@@ -439,6 +484,9 @@ export function updateTransaction(
   data: {
     type?: TransactionType;
     amount?: number;
+    currency?: string;
+    exchangeRate?: number;
+    convertedAmount?: number;
     accountId?: string;
     toAccountId?: string | null;
     categoryId?: string | null;
@@ -450,6 +498,7 @@ export function updateTransaction(
     locationName?: string | null;
     latitude?: number | null;
     longitude?: number | null;
+    recurringId?: string | null;
   }
 ): Transaction {
   const db = getDatabase();
@@ -478,14 +527,65 @@ export function updateTransaction(
     params.push(nextType);
   }
 
-  if (data.amount !== undefined) {
-    updates.push('amount = ?', 'exchange_rate = 1.0', 'converted_amount = ?');
-    params.push(nextAmount, nextAmount);
+  if (data.accountId !== undefined) {
+    updates.push('account_id = ?');
+    params.push(nextAccount.id);
   }
 
-  if (data.accountId !== undefined) {
-    updates.push('account_id = ?', 'currency = ?');
-    params.push(nextAccount.id, nextAccount.currency);
+  const accCurrency = nextAccount.currency.toUpperCase();
+  const prevAccountCurrency = (existing.account_currency || accCurrency).toUpperCase();
+  const prevCurrency = existing.currency.toUpperCase();
+  const requestedCurrency =
+    data.currency !== undefined ? data.currency.trim().toUpperCase() : prevCurrency;
+  const nextCurrency = nextType === 'transfer' ? accCurrency : requestedCurrency || accCurrency;
+
+  const currencyOrMoneyTouched =
+    data.amount !== undefined ||
+    data.currency !== undefined ||
+    data.accountId !== undefined ||
+    data.exchangeRate !== undefined ||
+    data.convertedAmount !== undefined ||
+    (data.type !== undefined && nextType === 'transfer');
+
+  if (currencyOrMoneyTouched) {
+    let nextRate = 1.0;
+    let nextConverted = nextAmount;
+
+    if (nextCurrency !== accCurrency) {
+      if (data.exchangeRate !== undefined && data.convertedAmount !== undefined) {
+        if (!Number.isFinite(data.exchangeRate) || data.exchangeRate <= 0) {
+          throw new Error('Conversion rate must be a positive number.');
+        }
+        if (!Number.isFinite(data.convertedAmount) || data.convertedAmount <= 0) {
+          throw new Error('Converted amount must be a positive number.');
+        }
+        nextRate = roundRate(data.exchangeRate);
+        nextConverted = round2(data.convertedAmount);
+      } else if (data.exchangeRate !== undefined) {
+        if (!Number.isFinite(data.exchangeRate) || data.exchangeRate <= 0) {
+          throw new Error('Conversion rate must be a positive number.');
+        }
+        nextRate = roundRate(data.exchangeRate);
+        nextConverted = computeConvertedAmount(nextAmount, nextRate);
+      } else if (data.convertedAmount !== undefined) {
+        if (!Number.isFinite(data.convertedAmount) || data.convertedAmount <= 0) {
+          throw new Error('Converted amount must be a positive number.');
+        }
+        nextConverted = round2(data.convertedAmount);
+        nextRate = computeExchangeRate(nextAmount, nextConverted);
+      } else if (nextCurrency !== prevCurrency || accCurrency !== prevAccountCurrency) {
+        const fx = getCachedOrFallbackRates(accCurrency);
+        nextRate = getExchangeRateBetween(nextCurrency, accCurrency, fx.rates);
+        nextConverted = computeConvertedAmount(nextAmount, nextRate);
+      } else {
+        const prevRate = Number(existing.exchange_rate);
+        nextRate = Number.isFinite(prevRate) && prevRate > 0 ? prevRate : 1.0;
+        nextConverted = computeConvertedAmount(nextAmount, nextRate);
+      }
+    }
+
+    updates.push('amount = ?', 'currency = ?', 'exchange_rate = ?', 'converted_amount = ?');
+    params.push(nextAmount, nextCurrency, nextRate, nextConverted);
   }
 
   if (nextType === 'transfer') {
@@ -554,6 +654,10 @@ export function updateTransaction(
     updates.push('longitude = ?');
     params.push(data.longitude);
   }
+  if (data.recurringId !== undefined) {
+    updates.push('recurring_id = ?');
+    params.push(data.recurringId || null);
+  }
 
   if (updates.length > 0) {
     const now = new Date().toISOString();
@@ -563,6 +667,15 @@ export function updateTransaction(
   }
 
   return getTransaction(id)!;
+}
+
+export function linkTransactionToRecurring(transactionId: string, recurringId: string): void {
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  db.runSync(
+    'UPDATE transactions SET recurring_id = ?, updated_at = ? WHERE id = ? AND is_deleted = 0;',
+    [recurringId, now, transactionId]
+  );
 }
 
 export function deleteTransaction(id: string): void {
