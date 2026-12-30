@@ -1049,80 +1049,6 @@
         }
       }
     },
-    "/api/v1/export/csv": {
-      "get": {
-        "tags": [
-          "export"
-        ],
-        "summary": "Export Csv",
-        "operationId": "export_csv_api_v1_export_csv_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "from_date",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "date"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Start date YYYY-MM-DD",
-              "title": "From Date"
-            },
-            "description": "Start date YYYY-MM-DD"
-          },
-          {
-            "name": "to_date",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "date"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "End date YYYY-MM-DD",
-              "title": "To Date"
-            },
-            "description": "End date YYYY-MM-DD"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/export/parquet": {
       "get": {
         "tags": [
@@ -1689,6 +1615,17 @@
             ],
             "title": "Color"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "is_system": {
             "type": "boolean",
             "title": "Is System",
@@ -1745,6 +1682,17 @@
               }
             ],
             "title": "Color"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "is_system": {
             "type": "boolean",
@@ -1822,6 +1770,17 @@
               }
             ],
             "title": "Color"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "archived": {
             "anyOf": [
@@ -2032,6 +1991,17 @@
             ],
             "title": "Color"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "is_system": {
             "type": "boolean",
             "title": "Is System"
@@ -2073,6 +2043,93 @@
           "archived"
         ],
         "title": "SyncCategoryItem"
+      },
+      "SyncPredictionCorrectionItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "predicted_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Value"
+          },
+          "corrected_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected Value"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "transaction_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction Id"
+          },
+          "sms_suggestion_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Suggestion Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "field",
+          "created_at"
+        ],
+        "title": "SyncPredictionCorrectionItem"
       },
       "SyncPullRequest": {
         "properties": {
@@ -2129,6 +2186,22 @@
             },
             "type": "array",
             "title": "Transactions"
+          },
+          "recurring_transactions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Recurring Transactions"
+          },
+          "prediction_corrections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Prediction Corrections"
           },
           "server_time": {
             "type": "string",
@@ -2187,6 +2260,20 @@
             },
             "type": "array",
             "title": "Transactions"
+          },
+          "recurring_transactions": {
+            "items": {
+              "$ref": "#/components/schemas/SyncRecurringTransactionItem"
+            },
+            "type": "array",
+            "title": "Recurring Transactions"
+          },
+          "prediction_corrections": {
+            "items": {
+              "$ref": "#/components/schemas/SyncPredictionCorrectionItem"
+            },
+            "type": "array",
+            "title": "Prediction Corrections"
           }
         },
         "type": "object",
@@ -2214,6 +2301,16 @@
             "type": "integer",
             "title": "Pushed Transactions"
           },
+          "pushed_recurring_transactions": {
+            "type": "integer",
+            "title": "Pushed Recurring Transactions",
+            "default": 0
+          },
+          "pushed_prediction_corrections": {
+            "type": "integer",
+            "title": "Pushed Prediction Corrections",
+            "default": 0
+          },
           "server_push_at": {
             "type": "string",
             "format": "date-time",
@@ -2228,6 +2325,190 @@
           "server_push_at"
         ],
         "title": "SyncPushResponse"
+      },
+      "SyncRecurringTransactionItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "series_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Series Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "to_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Account Id"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "payee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payee"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "frequency": {
+            "type": "string",
+            "title": "Frequency"
+          },
+          "interval_count": {
+            "type": "integer",
+            "title": "Interval Count",
+            "default": 1
+          },
+          "anchor_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Anchor Date"
+          },
+          "scheduled_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Time"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "next_due_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Next Due Date"
+          },
+          "next_override_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Override Date"
+          },
+          "auto_submit": {
+            "type": "boolean",
+            "title": "Auto Submit",
+            "default": false
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "type",
+          "amount",
+          "currency",
+          "account_id",
+          "frequency",
+          "anchor_date",
+          "next_due_date",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SyncRecurringTransactionItem"
       },
       "SyncStatusResponse": {
         "properties": {
@@ -2446,6 +2727,18 @@
               }
             ],
             "title": "Longitude"
+          },
+          "recurring_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurring Id"
           },
           "created_at": {
             "type": "string",
@@ -2708,6 +3001,18 @@
               }
             ],
             "title": "Longitude"
+          },
+          "recurring_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurring Id"
           }
         },
         "type": "object",
@@ -2881,6 +3186,18 @@
               }
             ],
             "title": "Longitude"
+          },
+          "recurring_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurring Id"
           },
           "created_at": {
             "type": "string",
@@ -3133,6 +3450,18 @@
               }
             ],
             "title": "Longitude"
+          },
+          "recurring_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurring Id"
           },
           "is_deleted": {
             "anyOf": [

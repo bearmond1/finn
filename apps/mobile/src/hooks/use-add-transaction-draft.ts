@@ -5,18 +5,21 @@ import type { DateTimeValue } from '@/components/date-time-picker-modal';
 import {
   buildCategoryPathMap,
   createTransaction,
+  deleteTransaction,
   filterCategoriesByType,
   getDefaultCategory,
   getLastActiveAccount,
   isLocationGuessEnabled,
   listAccounts,
   listCategories,
+  listPayeeSuggestions,
   listTopUsedCategories,
   predictManualTransaction,
   recordPredictionCorrection,
   updateTransaction,
   type AmountPill,
   type ManualPredictionResult,
+  type PayeeSuggestion,
 } from '@/db/repo';
 import type { Account, Category, TransactionType } from '@/db/types';
 import {
@@ -27,10 +30,15 @@ import {
 import { getCachedOrFallbackRates, getExchangeRates } from '@/services/exchange-rates';
 import {
   computeConvertedAmount,
+  computeExchangeRate,
   getExchangeRateBetween,
   isCrossCurrency,
+  roundRate,
 } from '@/services/fx-math';
 import { getErrorMessage } from '@/utils/errors';
+import { formatMoney } from '@/utils/format';
+import { triggerSuccessHaptic } from '@/utils/haptics';
+import { notifyDataChanged, showToast } from '@/utils/toast';
 
 interface PredictedSnapshot {
   accountId: string | null;
@@ -55,6 +63,7 @@ interface AddScreenDraft {
   type: TransactionType;
   amountStr: string;
   txnCurrency: string | null;
+  customExchangeRate: number | null;
   payee: string;
   note: string;
   accountId: string | null;
@@ -74,6 +83,7 @@ const INITIAL_DRAFT: AddScreenDraft = {
   type: 'expense',
   amountStr: '',
   txnCurrency: null,
+  customExchangeRate: null,
   payee: '',
   note: '',
   accountId: null,
@@ -112,6 +122,9 @@ export function useAddTransactionDraft(
 
   const [amountStr, setAmountStrState] = useState(savedDraft.amountStr);
   const [txnCurrency, setTxnCurrencyState] = useState<string | null>(savedDraft.txnCurrency);
+  const [customExchangeRate, setCustomExchangeRateState] = useState<number | null>(
+    savedDraft.customExchangeRate
+  );
   const [fxRates, setFxRates] = useState<Record<string, number>>({});
   const fxReqSeqRef = useRef(0);
   const [payee, setPayeeState] = useState(savedDraft.payee);
@@ -155,6 +168,12 @@ export function useAddTransactionDraft(
     const clean = next ? next.trim().toUpperCase() : null;
     savedDraft.txnCurrency = clean;
     setTxnCurrencyState(clean);
+  }, []);
+
+  const setCustomExchangeRate = useCallback((next: number | null) => {
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? roundRate(next) : null;
+    savedDraft.customExchangeRate = valid;
+    setCustomExchangeRateState(valid);
   }, []);
 
   const setPayee = useCallback((next: string) => {
@@ -229,8 +248,11 @@ export function useAddTransactionDraft(
 
   const exchangeRate = useMemo(() => {
     if (!isForeignCurrency || !selectedAccount) return 1;
+    if (customExchangeRate !== null && customExchangeRate > 0) {
+      return customExchangeRate;
+    }
     return getExchangeRateBetween(effectiveCurrency, selectedAccount.currency, fxRates);
-  }, [isForeignCurrency, selectedAccount, effectiveCurrency, fxRates]);
+  }, [isForeignCurrency, selectedAccount, customExchangeRate, effectiveCurrency, fxRates]);
 
   const convertedAmount = useMemo(() => {
     if (parsedAmount === null) return null;
@@ -241,13 +263,32 @@ export function useAddTransactionDraft(
   const handleSelectCurrency = useCallback(
     (code: string) => {
       const up = code.trim().toUpperCase();
+      setCustomExchangeRate(null);
       if (selectedAccount && up === selectedAccount.currency.toUpperCase()) {
         setTxnCurrency(null);
       } else {
         setTxnCurrency(up);
       }
     },
-    [selectedAccount, setTxnCurrency]
+    [selectedAccount, setCustomExchangeRate, setTxnCurrency]
+  );
+
+  const handleOverrideExchangeRate = useCallback(
+    (rate: number) => {
+      if (Number.isFinite(rate) && rate > 0) {
+        setCustomExchangeRate(rate);
+      }
+    },
+    [setCustomExchangeRate]
+  );
+
+  const handleOverrideConvertedAmount = useCallback(
+    (targetConverted: number) => {
+      if (parsedAmount !== null && parsedAmount > 0 && Number.isFinite(targetConverted) && targetConverted > 0) {
+        setCustomExchangeRate(computeExchangeRate(parsedAmount, targetConverted));
+      }
+    },
+    [parsedAmount, setCustomExchangeRate]
   );
 
   const runWeightedPrediction = useCallback(
@@ -567,6 +608,7 @@ export function useAddTransactionDraft(
       lastAmountGuessedRef.current = '';
       setSelectedAccount(acc);
       setTxnCurrency(null);
+      setCustomExchangeRate(null);
 
       if (typeRef.current === 'transfer') {
         const nextTarget = accounts.find((a) => a.id !== acc.id && a.currency === acc.currency);
@@ -613,6 +655,7 @@ export function useAddTransactionDraft(
 
       if (newType === 'transfer') {
         setTxnCurrency(null);
+        setCustomExchangeRate(null);
         setGuessHint(null);
         setAmountPills([]);
         if (selectedAccount) {
@@ -694,6 +737,21 @@ export function useAddTransactionDraft(
     ]
   );
 
+  const handlePickPayeeSuggestion = useCallback(
+    (suggestion: PayeeSuggestion) => {
+      setPayee(suggestion.payee);
+      if (!categoryManuallyPickedRef.current && suggestion.categoryId && type !== 'transfer') {
+        const validCats = filterCategoriesByType(categories, type);
+        const matched = validCats.find((c) => c.id === suggestion.categoryId);
+        if (matched) {
+          setSelectedCategory(matched);
+          setGuessHint('Usual category for payee');
+        }
+      }
+    },
+    [categories, setGuessHint, setPayee, setSelectedCategory, type]
+  );
+
   const resetDraftAfterSave = useCallback(() => {
     savedDraft = { ...INITIAL_DRAFT };
     accountManuallyPickedRef.current = false;
@@ -702,6 +760,7 @@ export function useAddTransactionDraft(
     lastAmountGuessedRef.current = '';
     setAmountStr('');
     setTxnCurrency(null);
+    setCustomExchangeRate(null);
     setPayee('');
     setNote('');
     setCustomDateTime(null);
@@ -847,6 +906,18 @@ export function useAddTransactionDraft(
       }
 
       resetDraftAfterSave();
+      triggerSuccessHaptic();
+      notifyDataChanged();
+      const sign = type === 'income' ? '+' : type === 'transfer' ? '⇄ ' : '-';
+      showToast({
+        message: `Saved ${sign}${formatMoney(created.amount)} ${created.currency}`,
+        tone: 'success',
+        actionLabel: 'Undo',
+        onAction: () => {
+          deleteTransaction(created.id);
+          notifyDataChanged();
+        },
+      });
       onSavedSuccess();
     } catch (e: unknown) {
       Alert.alert('Error Saving Transaction', getErrorMessage(e, 'Unknown error'));
@@ -895,6 +966,11 @@ export function useAddTransactionDraft(
     );
   }, [accounts, selectedAccount]);
 
+  const payeeSuggestions = useMemo(
+    () => (type === 'transfer' ? [] : listPayeeSuggestions(type, payee, 5)),
+    [type, payee, categories]
+  );
+
   const selectedCategoryPath = selectedCategory
     ? categoryPathMap.get(selectedCategory.id) || selectedCategory.name
     : 'None';
@@ -909,9 +985,13 @@ export function useAddTransactionDraft(
     exchangeRate,
     convertedAmount,
     handleSelectCurrency,
+    handleOverrideExchangeRate,
+    handleOverrideConvertedAmount,
     amountPills,
     payee,
     setPayee,
+    payeeSuggestions,
+    handlePickPayeeSuggestion,
     note,
     setNote,
     accounts,

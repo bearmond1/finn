@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Palette, Radii, Shadows } from '@/constants/theme';
 import type { TransactionType } from '@/db/types';
 
 interface TypeSwitcherProps {
@@ -31,8 +32,8 @@ export function TypeSwitcher({ value, onChange }: TypeSwitcherProps) {
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    backgroundColor: '#E9ECEF',
-    borderRadius: 14,
+    backgroundColor: Palette.surfaceTrack,
+    borderRadius: Radii.chip,
     padding: 4,
     marginBottom: 14,
   },
@@ -40,22 +41,18 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: 10,
+    borderRadius: Radii.md,
   },
   btnActive: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 2,
+    backgroundColor: Palette.surface,
+    ...Shadows.segment,
   },
   text: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#6C757D',
+    color: Palette.textMuted,
   },
   textActive: {
-    color: '#212529',
+    color: Palette.text,
   },
 });

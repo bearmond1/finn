@@ -24,8 +24,10 @@ import {
   listPendingApprovalRecurring,
   approveRecurringOccurrence,
   skipRecurringOccurrence,
+  restoreRecurringScheduleSnapshot,
   shiftNextAndKeepSchedule,
   shiftNextAndAlterSchedule,
+  type RecurringScheduleSnapshot,
 } from './recurring-runner';
 
 export {
@@ -37,8 +39,10 @@ export {
   listPendingApprovalRecurring,
   approveRecurringOccurrence,
   skipRecurringOccurrence,
+  restoreRecurringScheduleSnapshot,
   shiftNextAndKeepSchedule,
   shiftNextAndAlterSchedule,
+  type RecurringScheduleSnapshot,
 };
 
 export function getRecurringTransaction(id: string): RecurringTransaction | null {

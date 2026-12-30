@@ -13,6 +13,8 @@ import {
   ViewStyle,
 } from 'react-native';
 
+import { Palette, Radii, Space } from '@/constants/theme';
+
 interface KeyboardSheetModalProps {
   visible: boolean;
   onClose: () => void;
@@ -110,6 +112,9 @@ export function KeyboardSheetModal({
             fillHeight ? { height: availableHeight } : null,
             sheetStyle,
           ]}>
+          <View style={styles.grabberRow} pointerEvents="none">
+            <View style={styles.grabberBar} />
+          </View>
           {children}
         </View>
       </KeyboardAvoidingView>
@@ -120,18 +125,28 @@ export function KeyboardSheetModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: Palette.overlay,
     justifyContent: 'flex-end',
   },
   backdrop: {
     flex: 1,
   },
   sheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 20,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
+    backgroundColor: Palette.surface,
+    borderTopLeftRadius: Radii.sheet,
+    borderTopRightRadius: Radii.sheet,
+    paddingTop: Space.md,
+    paddingHorizontal: Space.xl,
+    paddingBottom: Space.xxl,
+  },
+  grabberRow: {
+    alignItems: 'center',
+    marginBottom: Space.sm,
+  },
+  grabberBar: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Palette.border,
   },
 });

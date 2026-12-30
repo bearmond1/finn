@@ -9,10 +9,10 @@ import {
   View,
 } from 'react-native';
 
+import { Palette, Radii } from '@/constants/theme';
 import {
   createBackupCheckpoint,
   deleteBackupCheckpoint,
-  exportTransactionsCsv,
   exportTransactionsJson,
   importTransactionsFromText,
   listBackupCheckpoints,
@@ -43,16 +43,19 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
     reloadCheckpoints();
   }, [refreshKey, reloadCheckpoints]);
 
-  const handleExport = async (format: 'csv' | 'json') => {
-    setBusyAction(`export_${format}`);
+  const handleExportJson = async () => {
+    setBusyAction('export_json');
     try {
-      const result =
-        format === 'csv' ? exportTransactionsCsv() : exportTransactionsJson();
+      const result = exportTransactionsJson();
       const saved = await saveExportFile(result.fileName, result.mimeType, result.content);
       if (saved.canceled) return;
+      const deletedNote =
+        result.deletedTransactionCount > 0
+          ? ` (${result.deletedTransactionCount} soft-deleted)`
+          : '';
       Alert.alert(
         'Export Complete',
-        `Saved ${saved.locationLabel || result.fileName}\n\n${result.transactionCount} transactions • ${result.accountCount} accounts • ${result.categoryCount} categories`
+        `Saved ${saved.locationLabel || result.fileName}\n\n${result.transactionCount} transactions${deletedNote} • ${result.accountCount} accounts • ${result.categoryCount} categories\n${result.recurringCount} recurring • ${result.predictionCorrectionCount} telemetry • ${result.smsBindingCount} SMS bindings • ${result.smsSuggestionCount} SMS items • ${result.settingsCount} settings`
       );
     } catch (err) {
       Alert.alert('Export Failed', getErrorMessage(err));
@@ -73,9 +76,21 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
       reloadCheckpoints();
       onDataChanged();
 
+      const extraParts: string[] = [];
+      if (res.recurringCount > 0) extraParts.push(`${res.recurringCount} recurring`);
+      if (res.predictionCorrectionCount > 0) {
+        extraParts.push(`${res.predictionCorrectionCount} telemetry`);
+      }
+      if (res.smsBindingCount > 0) extraParts.push(`${res.smsBindingCount} SMS bindings`);
+      if (res.smsSuggestionCount > 0) extraParts.push(`${res.smsSuggestionCount} SMS items`);
+      if (res.settingsCount > 0) extraParts.push(`${res.settingsCount} settings`);
+
       const lines = [
         `Imported ${res.transactionCount} transactions, ${res.accountCount} accounts, and ${res.categoryCount} categories (${res.format.toUpperCase()}).`,
       ];
+      if (extraParts.length > 0) {
+        lines.push(`Also restored: ${extraParts.join(', ')}.`);
+      }
       if (res.skippedRows > 0) {
         lines.push(`Skipped ${res.skippedRows} invalid row(s).`);
       }
@@ -110,14 +125,27 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
             }`
           : '';
 
+      const extraSummaryLines = [
+        preview.deletedTransactionCount > 0
+          ? `\n• ${preview.deletedTransactionCount} soft-deleted transaction(s)`
+          : '',
+        preview.recurringCount > 0 ? `\n• ${preview.recurringCount} recurring schedule(s)` : '',
+        preview.predictionCorrectionCount > 0
+          ? `\n• ${preview.predictionCorrectionCount} prediction correction(s)`
+          : '',
+        preview.smsBindingCount > 0 ? `\n• ${preview.smsBindingCount} SMS binding(s)` : '',
+        preview.smsSuggestionCount > 0 ? `\n• ${preview.smsSuggestionCount} SMS suggestion(s)` : '',
+        preview.settingsCount > 0 ? `\n• ${preview.settingsCount} app setting(s)` : '',
+      ].join('');
+
       const title =
         mode === 'overwrite' ? 'Overwrite All Local Data?' : 'Confirm Merge Import';
       const body =
         mode === 'overwrite'
-          ? `File: ${picked.fileName} (${preview.format.toUpperCase()})\n\nThis will REPLACE existing transactions, categories, and accounts with:\n• ${preview.transactionCount} transactions\n• ${preview.accountCount} accounts\n• ${preview.categoryCount} categories${
+          ? `File: ${picked.fileName} (${preview.format.toUpperCase()})\n\nThis will REPLACE existing local data with:\n• ${preview.transactionCount} transactions\n• ${preview.accountCount} accounts\n• ${preview.categoryCount} categories${extraSummaryLines}${
               preview.skippedRows > 0 ? `\n• ${preview.skippedRows} row(s) skipped` : ''
             }\n\nA backup checkpoint of your current data will be saved automatically before overwriting.${warningLines}`
-          : `File: ${picked.fileName} (${preview.format.toUpperCase()})\n\nMerge into existing data:\n• ${preview.transactionCount} transactions\n• ${preview.accountCount} accounts\n• ${preview.categoryCount} categories${
+          : `File: ${picked.fileName} (${preview.format.toUpperCase()})\n\nMerge into existing data:\n• ${preview.transactionCount} transactions\n• ${preview.accountCount} accounts\n• ${preview.categoryCount} categories${extraSummaryLines}${
               preview.skippedRows > 0 ? `\n• ${preview.skippedRows} row(s) skipped` : ''
             }${warningLines}`;
 
@@ -152,7 +180,7 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
   const handleRollback = (cp: ImportBackupCheckpoint) => {
     Alert.alert(
       'Rollback to Checkpoint?',
-      `Restore "${cp.label}" from ${new Date(cp.created_at).toLocaleString()}?\n\nThis will replace current transactions, categories, accounts, recurring rules, and SMS bindings with:\n• ${cp.transactions_count} transactions\n• ${cp.accounts_count} accounts\n• ${cp.categories_count} categories`,
+      `Restore "${cp.label}" from ${new Date(cp.created_at).toLocaleString()}?\n\nThis will replace current transactions, categories, accounts, recurring rules, telemetry, SMS data, and settings with:\n• ${cp.transactions_count} transactions\n• ${cp.accounts_count} accounts\n• ${cp.categories_count} categories`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -204,33 +232,23 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
     <View style={styles.card}>
       <Text style={styles.cardHeader}>Data Import & Export</Text>
       <Text style={styles.subtitle}>
-        Export all transactions joined with accounts, categories, parent categories, category paths,
-        tags, locations, and recurring schedules.
+        Export a complete JSON backup including accounts, categories, all transactions (with
+        attachments & soft deletes), recurring schedules, prediction telemetry, SMS data, and
+        non-secret settings.
       </Text>
 
-      <View style={styles.exportRow}>
-        <Pressable
-          style={[styles.exportBtn, isBusy && styles.btnDisabled]}
-          disabled={isBusy}
-          onPress={() => handleExport('csv')}>
-          {busyAction === 'export_csv' ? (
-            <ActivityIndicator size="small" color="#007AFF" />
-          ) : (
-            <Text style={styles.exportBtnText}>Export CSV (Joined)</Text>
-          )}
-        </Pressable>
-
-        <Pressable
-          style={[styles.exportBtn, isBusy && styles.btnDisabled]}
-          disabled={isBusy}
-          onPress={() => handleExport('json')}>
-          {busyAction === 'export_json' ? (
-            <ActivityIndicator size="small" color="#007AFF" />
-          ) : (
-            <Text style={styles.exportBtnText}>Export JSON (Full)</Text>
-          )}
-        </Pressable>
-      </View>
+      <Pressable
+        style={[styles.exportBtn, isBusy && styles.btnDisabled]}
+        disabled={isBusy}
+        accessibilityRole="button"
+        accessibilityLabel="Export full JSON backup"
+        onPress={handleExportJson}>
+        {busyAction === 'export_json' ? (
+          <ActivityIndicator size="small" color={Palette.primary} />
+        ) : (
+          <Text style={styles.exportBtnText}>Export JSON (Full Backup)</Text>
+        )}
+      </Pressable>
 
       <View style={styles.divider} />
 
@@ -239,16 +257,16 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
           <Text style={styles.sectionTitle}>Overwrite Existing Data</Text>
           <Text style={styles.subtitle}>
             {overwriteMode
-              ? 'Replaces existing transactions, categories, and accounts. Auto-creates a rollback backup checkpoint first.'
-              : 'Merge mode: adds or updates accounts, categories, and transactions without deleting existing data.'}
+              ? 'Replaces existing local data with the imported file. Auto-creates a rollback backup checkpoint first.'
+              : 'Merge mode: adds or updates accounts, categories, transactions, and backup tables without deleting existing data.'}
           </Text>
         </View>
         <Switch
           value={overwriteMode}
           onValueChange={setOverwriteMode}
           disabled={isBusy}
-          trackColor={{ false: '#CED4DA', true: '#DC3545' }}
-          thumbColor="#FFFFFF"
+          trackColor={{ false: Palette.borderStrong, true: Palette.expense }}
+          thumbColor={Palette.surface}
         />
       </View>
 
@@ -259,12 +277,16 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
           isBusy && styles.btnDisabled,
         ]}
         disabled={isBusy}
+        accessibilityRole="button"
+        accessibilityLabel={
+          overwriteMode ? 'Import and overwrite from JSON or CSV' : 'Import and merge from JSON or CSV'
+        }
         onPress={handleImport}>
         {busyAction === 'pick_import' || busyAction === 'import' ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
+          <ActivityIndicator size="small" color={Palette.textInverse} />
         ) : (
           <Text style={styles.importBtnText}>
-            {overwriteMode ? 'Import & Overwrite (CSV / JSON)' : 'Import & Merge (CSV / JSON)'}
+            {overwriteMode ? 'Import & Overwrite (JSON / CSV)' : 'Import & Merge (JSON / CSV)'}
           </Text>
         )}
       </Pressable>
@@ -309,7 +331,7 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
                   disabled={isBusy}
                   onPress={() => handleRollback(cp)}>
                   {busyAction === `rollback_${cp.id}` ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={Palette.textInverse} />
                   ) : (
                     <Text style={styles.rollbackBtnText}>Rollback</Text>
                   )}
@@ -317,6 +339,9 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
                 <Pressable
                   style={[styles.deleteBtn, isBusy && styles.btnDisabled]}
                   disabled={isBusy}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete checkpoint ${cp.label}`}
                   onPress={() => handleDeleteCheckpoint(cp)}>
                   <Text style={styles.deleteBtnText}>✕</Text>
                 </Pressable>
@@ -331,17 +356,17 @@ export function DataTransferCard({ refreshKey, onDataChanged }: DataTransferCard
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    backgroundColor: Palette.surface,
+    borderRadius: Radii.cardLg,
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#E9ECEF',
+    borderColor: Palette.borderSubtle,
   },
   cardHeader: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#6C757D',
+    color: Palette.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
     marginBottom: 6,
@@ -349,36 +374,31 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#212529',
+    color: Palette.text,
   },
   subtitle: {
     fontSize: 12,
-    color: '#6C757D',
+    color: Palette.textMuted,
     lineHeight: 17,
     marginTop: 2,
   },
-  exportRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 12,
-  },
   exportBtn: {
-    flex: 1,
-    backgroundColor: '#E7F1FF',
-    borderRadius: 12,
-    paddingVertical: 11,
-    paddingHorizontal: 10,
+    marginTop: 12,
+    backgroundColor: Palette.primarySoft,
+    borderRadius: Radii.input,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   exportBtnText: {
-    color: '#007AFF',
-    fontSize: 13,
+    color: Palette.primary,
+    fontSize: 14,
     fontWeight: '700',
   },
   divider: {
     height: 1,
-    backgroundColor: '#F1F3F5',
+    backgroundColor: Palette.surfaceSubtle,
     marginVertical: 14,
   },
   toggleRow: {
@@ -392,17 +412,17 @@ const styles = StyleSheet.create({
   },
   importBtn: {
     marginTop: 12,
-    backgroundColor: '#007AFF',
-    borderRadius: 12,
+    backgroundColor: Palette.primary,
+    borderRadius: Radii.input,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   importBtnDanger: {
-    backgroundColor: '#DC3545',
+    backgroundColor: Palette.expense,
   },
   importBtnText: {
-    color: '#FFFFFF',
+    color: Palette.textInverse,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -416,7 +436,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   smallBtn: {
-    backgroundColor: '#F1F3F5',
+    backgroundColor: Palette.surfaceSubtle,
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 9,
@@ -424,11 +444,11 @@ const styles = StyleSheet.create({
   smallBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#212529',
+    color: Palette.text,
   },
   emptyText: {
     fontSize: 12,
-    color: '#868E96',
+    color: Palette.textSubtle,
     lineHeight: 17,
   },
   checkpointList: {
@@ -438,11 +458,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F8F9FA',
-    borderRadius: 12,
+    backgroundColor: Palette.canvas,
+    borderRadius: Radii.input,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E9ECEF',
+    borderColor: Palette.borderSubtle,
     gap: 8,
   },
   checkpointMeta: {
@@ -451,16 +471,16 @@ const styles = StyleSheet.create({
   checkpointLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#212529',
+    color: Palette.text,
   },
   checkpointDate: {
     fontSize: 11,
-    color: '#6C757D',
+    color: Palette.textMuted,
     marginTop: 2,
   },
   checkpointCounts: {
     fontSize: 11,
-    color: '#495057',
+    color: Palette.textSecondary,
     fontWeight: '600',
     marginTop: 2,
   },
@@ -470,26 +490,26 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   rollbackBtn: {
-    backgroundColor: '#212529',
+    backgroundColor: Palette.text,
     paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: 9,
   },
   rollbackBtnText: {
-    color: '#FFFFFF',
+    color: Palette.textInverse,
     fontSize: 12,
     fontWeight: '700',
   },
   deleteBtn: {
-    backgroundColor: '#F1F3F5',
+    backgroundColor: Palette.surfaceSubtle,
     width: 28,
     height: 28,
-    borderRadius: 8,
+    borderRadius: Radii.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   deleteBtnText: {
-    color: '#6C757D',
+    color: Palette.textMuted,
     fontSize: 12,
     fontWeight: '700',
   },

@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { AppState, useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { AppState } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { ToastHost } from '@/components/ui/toast-host';
 import { processAutoSubmitRecurring } from '@/db/repo';
 import { initLocationLifecycle } from '@/services/location';
 import { syncWatchedSmsSenders } from '@/services/sms-sync';
@@ -11,7 +13,6 @@ import { syncWatchedSmsSenders } from '@/services/sms-sync';
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
 
   useEffect(() => {
     const cleanupLocation = initLocationLifecycle();
@@ -39,7 +40,8 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={DefaultTheme}>
+      <StatusBar style="dark" />
       <AnimatedSplashOverlay />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
@@ -84,6 +86,7 @@ export default function RootLayout() {
           }}
         />
       </Stack>
+      <ToastHost />
     </ThemeProvider>
   );
 }

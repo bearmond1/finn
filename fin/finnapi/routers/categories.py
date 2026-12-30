@@ -26,7 +26,7 @@ async def list_categories(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             f"""
-            SELECT id, name, parent_id, icon, color, is_system, archived, created_at, updated_at
+            SELECT id, name, parent_id, icon, color, kind, is_system, archived, created_at, updated_at
             FROM categories
             {where}
             ORDER BY name ASC
@@ -48,11 +48,11 @@ async def create_category(
         row = await conn.fetchrow(
             """
             INSERT INTO categories (
-                id, user_id, name, parent_id, icon, color, is_system, archived,
+                id, user_id, name, parent_id, icon, color, kind, is_system, archived,
                 created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            RETURNING id, name, parent_id, icon, color, is_system, archived, created_at, updated_at
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            RETURNING id, name, parent_id, icon, color, kind, is_system, archived, created_at, updated_at
             """,
             cat_id,
             user.id,
@@ -60,6 +60,7 @@ async def create_category(
             req.parent_id,
             req.icon,
             req.color,
+            req.kind,
             req.is_system,
         )
         return CategoryResponse(**dict(row))
@@ -74,7 +75,7 @@ async def get_category(
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT id, name, parent_id, icon, color, is_system, archived, created_at, updated_at
+            SELECT id, name, parent_id, icon, color, kind, is_system, archived, created_at, updated_at
             FROM categories
             WHERE user_id = $1 AND id = $2
             """,
@@ -112,6 +113,10 @@ async def update_category(
     if req.color is not None:
         updates.append(f"color = ${idx}")
         params.append(req.color)
+        idx += 1
+    if req.kind is not None:
+        updates.append(f"kind = ${idx}")
+        params.append(req.kind)
         idx += 1
     if req.archived is not None:
         updates.append(f"archived = ${idx}")

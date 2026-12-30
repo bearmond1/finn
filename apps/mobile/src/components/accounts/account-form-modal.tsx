@@ -13,6 +13,7 @@ import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { EmojiPicker } from '@/components/emoji-picker';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
 import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
+import { SheetHeader } from '@/components/ui/sheet-header';
 import { ACCOUNT_TYPES } from '@/constants/accounts';
 import { CURRENCY_BY_CODE, deduceSuggestedCurrencies } from '@/constants/currencies';
 import { createAccount, updateAccount } from '@/db/accounts';
@@ -137,12 +138,7 @@ export function AccountFormModal({
         maxHeightRatio={isEditing ? 0.88 : 0.95}
         fillHeight={!isEditing}
         sheetStyle={!isEditing ? styles.createSheet : undefined}>
-        <View style={styles.headerRow}>
-          <Text style={styles.modalTitle}>{isEditing ? 'Edit Account' : 'New Account'}</Text>
-          <Pressable onPress={onClose} style={styles.closeBtn}>
-            <Text style={styles.closeBtnText}>Close</Text>
-          </Pressable>
-        </View>
+        <SheetHeader title={isEditing ? 'Edit Account' : 'New Account'} onClose={onClose} />
 
         <MagneticModalScrollView>
           <Text style={styles.fieldLabelFirst}>Account Name</Text>

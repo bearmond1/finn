@@ -627,6 +627,25 @@ export function dismissSmsSuggestion(id: string): void {
   ]);
 }
 
+export function restoreSmsSuggestionPending(id: string): void {
+  const db = getDatabase();
+  db.runSync(
+    "UPDATE sms_suggestions SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'dismissed';",
+    [new Date().toISOString(), id]
+  );
+}
+
+export function restoreDismissedSmsSuggestions(ids: string[]): void {
+  if (ids.length === 0) return;
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  const placeholders = ids.map(() => '?').join(', ');
+  db.runSync(
+    `UPDATE sms_suggestions SET status = 'pending', updated_at = ? WHERE status = 'dismissed' AND id IN (${placeholders});`,
+    [now, ...ids]
+  );
+}
+
 export function dismissAllPendingSmsSuggestions(accountId?: string): void {
   const db = getDatabase();
   const now = new Date().toISOString();

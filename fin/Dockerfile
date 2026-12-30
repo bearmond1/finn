@@ -8,11 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml README.md ./
-COPY finncore/ finncore/
-COPY finncli/ finncli/
 COPY finnapi/ finnapi/
 
-RUN pip install --no-cache-dir -e ".[api]"
+RUN pip install --no-cache-dir -e .
 
 EXPOSE 8000
 

@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -10,6 +9,8 @@ import {
 
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
+import { SheetHeader } from '@/components/ui/sheet-header';
 import { getCurrentDateString, resolvePeriodWindows } from '@/db/repo';
 import type { Account, Category, TransactionType } from '@/db/types';
 
@@ -69,6 +70,21 @@ export function TransactionsFilterModal({
     ? categories.find((c) => c.id === draft.categoryId) || null
     : null;
 
+  const activeDatePreset = useMemo(() => {
+    if (!draft.dateFrom && !draft.dateTo) return 'all';
+    const w7 = resolvePeriodWindows({ preset: '7d' });
+    if (draft.dateFrom === w7.currentStart && draft.dateTo === w7.currentEnd) return '7d';
+    const w30 = resolvePeriodWindows({ preset: '30d' });
+    if (draft.dateFrom === w30.currentStart && draft.dateTo === w30.currentEnd) return '30d';
+    const wm = resolvePeriodWindows({ preset: 'this_month' });
+    if (draft.dateFrom === wm.currentStart && draft.dateTo === wm.currentEnd) return 'this_month';
+    const lm = getLastMonthRange();
+    if (draft.dateFrom === lm.from && draft.dateTo === lm.to) return 'last_month';
+    const wy = resolvePeriodWindows({ preset: 'this_year' });
+    if (draft.dateFrom === wy.currentStart && draft.dateTo === wy.currentEnd) return 'this_year';
+    return 'custom';
+  }, [draft.dateFrom, draft.dateTo]);
+
   const applyDatePreset = (preset: 'all' | '7d' | '30d' | 'this_month' | 'last_month' | 'this_year') => {
     if (preset === 'all') {
       setDraft((prev) => ({ ...prev, dateFrom: undefined, dateTo: undefined }));
@@ -103,22 +119,17 @@ export function TransactionsFilterModal({
   return (
     <>
       <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.88}>
-        <View style={styles.headerRow}>
-          <Text style={styles.title}>Filter Transactions</Text>
-          <View style={styles.headerRight}>
-            <Pressable style={styles.clearLink} onPress={handleReset}>
+        <SheetHeader
+          title="Filter Transactions"
+          rightAction={
+            <Pressable hitSlop={8} style={styles.clearLink} onPress={handleReset}>
               <Text style={styles.clearLinkText}>Clear All</Text>
             </Pressable>
-            <Pressable style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeBtnText}>✕</Text>
-            </Pressable>
-          </View>
-        </View>
+          }
+          onClose={onClose}
+        />
 
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.scrollBody}>
+        <MagneticModalScrollView contentContainerStyle={styles.scrollBody}>
           {/* Type */}
           <Text style={styles.sectionLabel}>Type</Text>
           <View style={styles.chipsWrap}>
@@ -194,8 +205,11 @@ export function TransactionsFilterModal({
                   </Text>
                   <Text style={styles.chevron}>›</Text>
                 </Pressable>
-                {draft.categoryId ? (
+                  {draft.categoryId ? (
                   <Pressable
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear category filter"
                     style={styles.clearCatBtn}
                     onPress={() => setDraft((prev) => ({ ...prev, categoryId: undefined }))}>
                     <Text style={styles.clearCatBtnText}>✕</Text>
@@ -217,14 +231,19 @@ export function TransactionsFilterModal({
                 { id: 'last_month', label: 'Last Month' },
                 { id: 'this_year', label: 'This Year' },
               ] as const
-            ).map((p) => (
-              <Pressable
-                key={p.id}
-                style={styles.chip}
-                onPress={() => applyDatePreset(p.id)}>
-                <Text style={styles.chipText}>{p.label}</Text>
-              </Pressable>
-            ))}
+            ).map((p) => {
+              const active = activeDatePreset === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => applyDatePreset(p.id)}>
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {p.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <View style={styles.twoColRow}>
@@ -268,7 +287,7 @@ export function TransactionsFilterModal({
               />
             </View>
           </View>
-        </ScrollView>
+        </MagneticModalScrollView>
 
         <Pressable style={styles.applyBtn} onPress={handleApply}>
           <Text style={styles.applyBtnText}>Apply Filters</Text>

@@ -43,6 +43,7 @@ export function CategoryTrendCard({
   onSelectCategory,
 }: CategoryTrendCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   const visibleItems = useMemo(
     () => (expanded ? trend.items : trend.items.slice(0, DEFAULT_VISIBLE_ROWS)),
@@ -70,26 +71,46 @@ export function CategoryTrendCard({
 
   return (
     <View style={styles.card}>
-      <View style={styles.headerRow}>
-        <View style={styles.headerTitleCol}>
-          <Text style={styles.title} numberOfLines={1}>
-            Spending Trend • {periodLabel}
-            {accountLabel ? ` • ${accountLabel}` : ''}
-          </Text>
-          <Text style={styles.subTitle}>vs {previousLabel}</Text>
+      <View style={[styles.headerRow, collapsed && styles.headerRowCollapsed]}>
+        <TouchableOpacity
+          activeOpacity={0.7}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={collapsed ? 'Expand spending trend' : 'Collapse spending trend'}
+          style={styles.headerTitleCol}
+          onPress={() => setCollapsed((v) => !v)}>
+          <View style={styles.titleLine}>
+            <Text style={styles.collapseChevron}>{collapsed ? '▸' : '▾'}</Text>
+            <Text style={styles.title} numberOfLines={1}>
+              Spending Trend • {periodLabel}
+              {accountLabel ? ` • ${accountLabel}` : ''}
+            </Text>
+          </View>
+          {!collapsed ? <Text style={styles.subTitle}>vs {previousLabel}</Text> : null}
+        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          {collapsed && trend.items.length > 0 ? (
+            <View style={[styles.collapsedBadge, { backgroundColor: overallTone.bg }]}>
+              <Text style={[styles.collapsedBadgeText, { color: overallTone.text }]}>
+                {formatDeltaBadge(trend.totalDelta, trend.totalDeltaPercent, overallDirection)}
+              </Text>
+            </View>
+          ) : null}
+          {onOpenSettings ? (
+            <TouchableOpacity
+              hitSlop={10}
+              style={styles.settingsBtn}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Widget settings"
+              onPress={onOpenSettings}>
+              <Text style={styles.settingsBtnText}>⚙</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
-        {onOpenSettings ? (
-          <TouchableOpacity
-            style={styles.settingsBtn}
-            activeOpacity={0.7}
-            accessibilityLabel="Widget settings"
-            onPress={onOpenSettings}>
-            <Text style={styles.settingsBtnText}>⚙</Text>
-          </TouchableOpacity>
-        ) : null}
       </View>
 
-      {trend.items.length === 0 ? (
+      {collapsed ? null : trend.items.length === 0 ? (
         <Text style={styles.emptyText}>
           No expenses recorded in {periodLabel.toLowerCase()} or {previousLabel.toLowerCase()}.
         </Text>
@@ -220,8 +241,35 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     gap: 8,
   },
+  headerRowCollapsed: {
+    marginBottom: 0,
+  },
   headerTitleCol: {
     flex: 1,
+  },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  collapseChevron: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6C757D',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  collapsedBadge: {
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+  },
+  collapsedBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   title: {
     fontSize: 13,
@@ -229,16 +277,18 @@ const styles = StyleSheet.create({
     color: '#495057',
     textTransform: 'uppercase',
     letterSpacing: 0.3,
+    flexShrink: 1,
   },
   subTitle: {
     fontSize: 11,
     color: '#868E96',
     marginTop: 1,
+    marginLeft: 18,
   },
   settingsBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: '#F1F3F5',
     alignItems: 'center',
     justifyContent: 'center',

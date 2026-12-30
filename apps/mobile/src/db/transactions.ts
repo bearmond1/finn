@@ -3,6 +3,11 @@ import { getDatabase, generateUUID } from './sqlite';
 import { Account, Transaction, TransactionType } from './types';
 import { getAccount, getLastActiveAccount, validateTransferAccounts } from './accounts';
 import { buildCategoryPathMap, getDefaultCategory, listCategoriesRaw } from './categories';
+import {
+  rankPayeeSuggestions,
+  type PayeeHistoryRow,
+  type PayeeSuggestion,
+} from './payee-suggestions-math';
 import { getCachedOrFallbackRates } from '@/services/exchange-rates';
 import {
   computeConvertedAmount,
@@ -682,4 +687,46 @@ export function deleteTransaction(id: string): void {
   const db = getDatabase();
   const now = new Date().toISOString();
   db.runSync('UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?;', [now, id]);
+}
+
+export function restoreTransaction(id: string): void {
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  db.runSync('UPDATE transactions SET is_deleted = 0, updated_at = ? WHERE id = ?;', [now, id]);
+}
+
+export function countTransactionsForAccount(accountId: string): number {
+  const db = getDatabase();
+  const row = db.getFirstSync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM transactions WHERE (account_id = ? OR to_account_id = ?) AND is_deleted = 0;',
+    [accountId, accountId]
+  );
+  return Number(row?.count ?? 0);
+}
+
+export function listPayeeSuggestions(
+  type: TransactionType,
+  query = '',
+  limit = 5
+): PayeeSuggestion[] {
+  if (type === 'transfer') return [];
+  const db = getDatabase();
+  const rows = db.getAllSync<PayeeHistoryRow>(
+    `SELECT
+       t.payee,
+       t.type,
+       t.category_id,
+       c.name as category_name,
+       c.icon as category_icon,
+       t.timestamp_unix
+     FROM transactions t
+     LEFT JOIN categories c ON t.category_id = c.id
+     WHERE t.is_deleted = 0
+       AND t.type = ?
+       AND TRIM(COALESCE(t.payee, '')) != ''
+     ORDER BY t.timestamp_unix DESC
+     LIMIT 300;`,
+    [type]
+  );
+  return rankPayeeSuggestions(rows, query, type, limit);
 }

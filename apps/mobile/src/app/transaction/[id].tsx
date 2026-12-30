@@ -27,6 +27,7 @@ import {
   getTransaction,
   listAccounts,
   listCategories,
+  restoreTransaction,
   updateTransaction,
 } from '@/db/repo';
 import type { Account, Category, Transaction, TransactionType } from '@/db/types';
@@ -36,6 +37,7 @@ import { captureCurrentLocationFast, useLocationSnapshot } from '@/services/loca
 import { isValidYmd } from '@/utils/datetime';
 import { getErrorMessage, isStringArray, safeJsonParse } from '@/utils/errors';
 import { formatMoney } from '@/utils/format';
+import { notifyDataChanged, showToast } from '@/utils/toast';
 import { getTransactionAppearance } from '@/utils/transaction-display';
 
 type ActiveFieldModal = 'amount' | 'exchange_rate' | 'converted_amount' | 'payee' | 'note' | null;
@@ -271,7 +273,18 @@ export default function TransactionDetailScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
-          deleteTransaction(txn.id);
+          const deletedId = txn.id;
+          deleteTransaction(deletedId);
+          notifyDataChanged();
+          showToast({
+            message: 'Transaction deleted',
+            tone: 'danger',
+            actionLabel: 'Undo',
+            onAction: () => {
+              restoreTransaction(deletedId);
+              notifyDataChanged();
+            },
+          });
           router.back();
         },
       },

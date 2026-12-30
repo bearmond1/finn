@@ -13,6 +13,7 @@ import {
 
 import { EMOJI_CATEGORIES } from '@/constants/emojis';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
+import { SheetHeader } from './ui/sheet-header';
 
 interface EmojiPickerProps {
   value: string;
@@ -121,17 +122,15 @@ export function EmojiPicker({ value, onChange }: EmojiPickerProps) {
         maxHeightRatio={0.84}
         fillHeight
         sheetStyle={styles.modalSheet}>
-        <View style={styles.modalHeader}>
-          <View style={styles.modalTitleRow}>
+        <SheetHeader
+          title="Choose Emoji"
+          leftBadge={
             <View style={styles.currentPreview}>
               <Text style={styles.currentPreviewEmoji}>{value || '🏷️'}</Text>
             </View>
-            <Text style={styles.modalTitle}>Choose Emoji</Text>
-          </View>
-          <TouchableOpacity onPress={closeModal} style={styles.closeBtn}>
-            <Text style={styles.closeBtnText}>Close</Text>
-          </TouchableOpacity>
-        </View>
+          }
+          onClose={closeModal}
+        />
 
         <View style={styles.categoryBar}>
           {EMOJI_CATEGORIES.map((cat) => {
@@ -159,7 +158,12 @@ export function EmojiPicker({ value, onChange }: EmojiPickerProps) {
             autoCapitalize="none"
           />
           {search.length > 0 ? (
-            <TouchableOpacity style={styles.clearBtn} onPress={() => setSearch('')}>
+            <TouchableOpacity
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Clear emoji search"
+              style={styles.clearBtn}
+              onPress={() => setSearch('')}>
               <Text style={styles.clearBtnText}>✕</Text>
             </TouchableOpacity>
           ) : null}
@@ -347,9 +351,9 @@ const styles = StyleSheet.create({
   clearBtn: {
     position: 'absolute',
     right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: '#E9ECEF',
     alignItems: 'center',
     justifyContent: 'center',

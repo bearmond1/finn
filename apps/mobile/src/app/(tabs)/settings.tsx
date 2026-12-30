@@ -38,6 +38,7 @@ import {
   requestBackgroundLocationPermission,
 } from '@/services/sms-sync';
 import { getSyncMeta } from '@/services/sync';
+import { showToast } from '@/utils/toast';
 
 export default function SettingsScreen() {
   const loc = useLocationSnapshot();
@@ -129,7 +130,10 @@ export default function SettingsScreen() {
       const res = await getExchangeRates(baseCurrency, true);
       setFxUpdatedAt(res.updatedAt);
       if (res.source === 'live') {
-        Alert.alert('Rates Updated', `Exchange rates refreshed for ${baseCurrency}.`);
+        showToast({
+          message: `Exchange rates updated (${baseCurrency})`,
+          tone: 'success',
+        });
       } else {
         Alert.alert('Offline', 'Could not reach rate server; using cached/fallback rates.');
       }

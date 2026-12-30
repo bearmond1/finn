@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
+import { AccountFormModal } from '@/components/accounts/account-form-modal';
 import { BalanceWarningCard } from '@/components/balance-warning-card';
 import { CategoryTreeModal } from '@/components/category-tree-modal';
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
@@ -55,6 +56,9 @@ import {
   listTransactions,
   processAutoSubmitRecurring,
   resolvePeriodWindows,
+  restoreDismissedSmsSuggestions,
+  restoreRecurringScheduleSnapshot,
+  restoreSmsSuggestionPending,
   setPieChartPeriod,
   setTrendWidgetPeriod,
   setWidgetVisibility,
@@ -81,8 +85,10 @@ import {
   getExchangeRates,
 } from '@/services/exchange-rates';
 import { isAndroidSmsSupported, syncBoundSmsThreads } from '@/services/sms-sync';
+import { useLocationSnapshot } from '@/services/location';
 import { getErrorMessage } from '@/utils/errors';
 import { formatMoney } from '@/utils/format';
+import { showToast, subscribeDataChanged } from '@/utils/toast';
 
 type FeedShiftIntent = { mode: 'alter' | 'keep'; rule: RecurringTransaction } | null;
 
@@ -124,7 +130,9 @@ export default function FeedScreen() {
 
   const [shiftChoiceRule, setShiftChoiceRule] = useState<RecurringTransaction | null>(null);
   const [shiftPickerIntent, setShiftPickerIntent] = useState<FeedShiftIntent>(null);
+  const [createAccountVisible, setCreateAccountVisible] = useState(false);
 
+  const loc = useLocationSnapshot();
   const magnetic = useMagneticScroll(Platform.OS === 'web' ? 76 : 0);
 
   const refreshLocalState = useCallback(() => {
@@ -200,6 +208,7 @@ export default function FeedScreen() {
   useFocusEffect(
     useCallback(() => {
       syncSmsAndReload();
+      const unsubData = subscribeDataChanged(refreshLocalState);
       const intervalId = setInterval(() => {
         const autoCreated = processAutoSubmitRecurring();
         const dueNow = listPendingApprovalRecurring();
@@ -211,6 +220,7 @@ export default function FeedScreen() {
       }, 20000);
 
       return () => {
+        unsubData();
         clearInterval(intervalId);
         fxReqSeqRef.current += 1;
       };
@@ -320,6 +330,10 @@ export default function FeedScreen() {
       try {
         approveRecurringOccurrence(rule.id);
         refreshLocalState();
+        showToast({
+          message: `Approved ${rule.currency} ${formatMoney(rule.amount)}`,
+          tone: 'success',
+        });
       } catch (e: unknown) {
         Alert.alert('Approval Failed', getErrorMessage(e, 'Could not record transaction.'));
       }
@@ -330,8 +344,22 @@ export default function FeedScreen() {
   const handleSkipRecurring = useCallback(
     (rule: RecurringTransaction) => {
       try {
+        const snapshot = {
+          id: rule.id,
+          next_due_date: rule.next_due_date,
+          next_override_date: rule.next_override_date ?? null,
+          active: rule.active,
+        };
         skipRecurringOccurrence(rule.id);
         refreshLocalState();
+        showToast({
+          message: `Skipped ${rule.payee || rule.category_name || 'recurring occurrence'}`,
+          actionLabel: 'Undo',
+          onAction: () => {
+            restoreRecurringScheduleSnapshot(snapshot);
+            refreshLocalState();
+          },
+        });
       } catch (e: unknown) {
         Alert.alert('Skip Failed', getErrorMessage(e, 'Could not skip occurrence.'));
       }
@@ -344,6 +372,10 @@ export default function FeedScreen() {
       try {
         acceptSmsSuggestion(item.id);
         refreshLocalState();
+        showToast({
+          message: `Added ${item.currency} ${formatMoney(item.amount)}`,
+          tone: 'success',
+        });
       } catch (e: unknown) {
         Alert.alert('Could Not Add', getErrorMessage(e, 'Failed to record suggested transaction.'));
       }
@@ -355,6 +387,14 @@ export default function FeedScreen() {
     (item: SmsSuggestion) => {
       dismissSmsSuggestion(item.id);
       refreshLocalState();
+      showToast({
+        message: `Dismissed ${item.merchant || 'SMS suggestion'}`,
+        actionLabel: 'Undo',
+        onAction: () => {
+          restoreSmsSuggestionPending(item.id);
+          refreshLocalState();
+        },
+      });
     },
     [refreshLocalState]
   );
@@ -427,8 +467,17 @@ export default function FeedScreen() {
             syncSmsAndReload();
           }}
           onDismissAll={() => {
+            const dismissedIds = smsSuggestions.map((s) => s.id);
             dismissAllPendingSmsSuggestions(selectedAccountId);
             refreshLocalState();
+            showToast({
+              message: `Dismissed ${dismissedIds.length} SMS suggestion(s)`,
+              actionLabel: 'Undo',
+              onAction: () => {
+                restoreDismissedSmsSuggestions(dismissedIds);
+                refreshLocalState();
+              },
+            });
           }}
           onPickCategory={setEditingSuggestionCat}
           onOpenLocation={(lat, lon) =>
@@ -450,6 +499,14 @@ export default function FeedScreen() {
             periodShortLabel={pieWindow.shortLabel}
             accountLabel={selectedAccount ? selectedAccount.name : undefined}
             onOpenSettings={() => setWidgetSettingsVisible(true)}
+            onSelectCategory={(catId) =>
+              openAllTransactions({
+                categoryId: catId,
+                dateFrom: pieWindow.currentStart,
+                dateTo: pieWindow.currentEnd,
+                type: 'expense',
+              })
+            }
           />
         ) : null}
 
@@ -521,23 +578,30 @@ export default function FeedScreen() {
       <View style={styles.container}>
         <View style={styles.header}>
           <View style={styles.headerTopRow}>
-            <Text style={styles.headerSubtitle}>Net Worth ({baseCurrency})</Text>
-            <View style={styles.headerRightTools}>
+            <View style={styles.headerTitleCol}>
+              <Text style={styles.headerSubtitle}>Net Worth ({baseCurrency})</Text>
               {hasMultiCurrency ? (
                 <Text style={styles.fxCaption}>
                   {fxSource === 'fallback' ? 'Approx offline FX' : 'Converted FX'}
                 </Text>
               ) : null}
+            </View>
+            <View style={styles.headerRightTools}>
               {Platform.OS === 'android' ? (
-                <Pressable style={styles.smsPill} onPress={handleOpenBindFlow}>
+                <Pressable hitSlop={6} style={styles.smsPill} onPress={handleOpenBindFlow}>
                   <Text style={styles.smsPillText}>💬 SMS</Text>
                 </Pressable>
               ) : null}
-              <Pressable style={styles.recurringPill} onPress={() => router.push('/recurring')}>
+              <Pressable
+                hitSlop={6}
+                style={styles.recurringPill}
+                onPress={() => router.push('/recurring')}>
                 <Text style={styles.recurringPillText}>↻ Recurring</Text>
               </Pressable>
               <Pressable
+                hitSlop={8}
                 style={styles.widgetSettingsPill}
+                accessibilityRole="button"
                 accessibilityLabel="Widget settings"
                 onPress={() => setWidgetSettingsVisible(true)}>
                 <Text style={styles.widgetSettingsPillText}>⚙</Text>
@@ -571,31 +635,46 @@ export default function FeedScreen() {
               </Text>
             </Pressable>
 
-            {accounts.map((a) => (
-              <Pressable
-                key={a.id}
-                style={[styles.accountChip, selectedAccountId === a.id && styles.accountChipActive]}
-                onPress={() => {
-                  setSelectedAccountId(a.id);
-                }}
-                onLongPress={() =>
-                  router.push({ pathname: '/account/[id]', params: { id: a.id } })
-                }>
-                <Text style={styles.accountIcon}>{a.icon || '💳'}</Text>
-                <View>
-                  <Text
-                    style={[
-                      styles.accountChipText,
-                      selectedAccountId === a.id && styles.accountChipTextActive,
-                    ]}>
-                    {a.name}
-                  </Text>
-                  <Text style={styles.accountChipBalance}>
-                    {a.currency} {formatMoney(a.balance || 0)}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
+            {accounts.map((a) => {
+              const isSelected = selectedAccountId === a.id;
+              return (
+                <Pressable
+                  key={a.id}
+                  style={[styles.accountChip, isSelected && styles.accountChipActive]}
+                  onPress={() => {
+                    setSelectedAccountId(a.id);
+                  }}
+                  onLongPress={() =>
+                    router.push({ pathname: '/account/[id]', params: { id: a.id } })
+                  }>
+                  <Text style={styles.accountIcon}>{a.icon || '💳'}</Text>
+                  <View>
+                    <Text
+                      style={[
+                        styles.accountChipText,
+                        isSelected && styles.accountChipTextActive,
+                      ]}>
+                      {a.name}
+                    </Text>
+                    <Text style={styles.accountChipBalance}>
+                      {a.currency} {formatMoney(a.balance || 0)}
+                    </Text>
+                  </View>
+                  {isSelected ? (
+                    <Pressable
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${a.name} details`}
+                      style={styles.accountOpenBadge}
+                      onPress={() =>
+                        router.push({ pathname: '/account/[id]', params: { id: a.id } })
+                      }>
+                      <Text style={styles.accountOpenBadgeText}>Details ›</Text>
+                    </Pressable>
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </ScrollView>
         </View>
 
@@ -628,13 +707,28 @@ export default function FeedScreen() {
               ) : undefined
             }
             ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <Text style={styles.emptyIcon}>📝</Text>
-                <Text style={styles.emptyTitle}>No transactions recorded</Text>
-                <Text style={styles.emptySubtitle}>
-                  Tap + in the bottom-right corner to add a transaction.
-                </Text>
-              </View>
+              accounts.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <Text style={styles.emptyIcon}>🏦</Text>
+                  <Text style={styles.emptyTitle}>Create your first account</Text>
+                  <Text style={styles.emptySubtitle}>
+                    Add a checking, card, or cash account before recording transactions.
+                  </Text>
+                  <Pressable
+                    style={styles.emptyCtaBtn}
+                    onPress={() => setCreateAccountVisible(true)}>
+                    <Text style={styles.emptyCtaText}>+ Create First Account</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.emptyContainer}>
+                  <Text style={styles.emptyIcon}>📝</Text>
+                  <Text style={styles.emptyTitle}>No transactions recorded</Text>
+                  <Text style={styles.emptySubtitle}>
+                    Tap + in the bottom-right corner to add a transaction.
+                  </Text>
+                </View>
+              )
             }
           />
         </View>
@@ -655,6 +749,14 @@ export default function FeedScreen() {
         visibility={widgetVisibility}
         onSave={handleSaveWidgetSettings}
         onClose={() => setWidgetSettingsVisible(false)}
+      />
+
+      <AccountFormModal
+        visible={createAccountVisible}
+        existingCurrencies={accounts.map((a) => a.currency)}
+        isoCountryCode={loc.isoCountryCode}
+        onSaved={refreshLocalState}
+        onClose={() => setCreateAccountVisible(false)}
       />
 
       <AccountSmsChooserModal
@@ -755,6 +857,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 4,
+    gap: 8,
+  },
+  headerTitleCol: {
+    flexShrink: 1,
   },
   headerSubtitle: {
     fontSize: 13,
@@ -766,12 +872,13 @@ const styles = StyleSheet.create({
   headerRightTools: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   fxCaption: {
     fontSize: 11,
     color: '#868E96',
     fontWeight: '600',
+    marginTop: 1,
   },
   smsPill: {
     backgroundColor: '#E7F5FF',
@@ -797,8 +904,8 @@ const styles = StyleSheet.create({
   },
   widgetSettingsPill: {
     backgroundColor: '#F1F3F5',
-    paddingVertical: 5,
-    paddingHorizontal: 9,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 12,
   },
   widgetSettingsPillText: {
@@ -849,6 +956,18 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#6C757D',
     marginTop: 1,
+  },
+  accountOpenBadge: {
+    marginLeft: 4,
+    backgroundColor: '#007AFF',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+  },
+  accountOpenBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   transactionsSection: {
     flex: 1,
@@ -914,6 +1033,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#6C757D',
     textAlign: 'center',
+  },
+  emptyCtaBtn: {
+    marginTop: 14,
+    backgroundColor: '#007AFF',
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+  },
+  emptyCtaText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
   fab: {
     position: 'absolute',

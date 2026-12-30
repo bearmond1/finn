@@ -3,10 +3,14 @@ import { buildCategoryPathMap, isIncomeCategory } from './category-tree';
 import {
   buildNormalizedImportPlan,
   EXPORT_SCHEMA_VERSION,
+  isSecretMetaKey,
   serializeExportJson,
-  serializeJoinedCsv,
+  type ExportAccountSmsBindingRecord,
   type ExportBundleJson,
   type ExportCategoryRecord,
+  type ExportPredictionCorrectionRecord,
+  type ExportRecurringTransactionRecord,
+  type ExportSmsSuggestionRecord,
   type JoinedExportTransactionRow,
   type NormalizedImportPlan,
 } from './data-transfer-format';
@@ -17,19 +21,29 @@ import type {
   Category,
   CategoryKind,
   ImportBackupCheckpoint,
+  PredictionCorrectionField,
+  PredictionCorrectionSource,
+  RecurringFrequency,
+  SmsSuggestionStatus,
   TransactionType,
 } from './types';
 
 export type ImportMode = 'merge' | 'overwrite';
 
 export interface ExportResult {
-  format: 'csv' | 'json';
+  format: 'json';
   fileName: string;
   mimeType: string;
   content: string;
   transactionCount: number;
+  deletedTransactionCount: number;
   accountCount: number;
   categoryCount: number;
+  recurringCount: number;
+  predictionCorrectionCount: number;
+  smsBindingCount: number;
+  smsSuggestionCount: number;
+  settingsCount: number;
 }
 
 export interface ImportPreview {
@@ -38,6 +52,12 @@ export interface ImportPreview {
   accountCount: number;
   categoryCount: number;
   transactionCount: number;
+  deletedTransactionCount: number;
+  recurringCount: number;
+  predictionCorrectionCount: number;
+  smsBindingCount: number;
+  smsSuggestionCount: number;
+  settingsCount: number;
   skippedRows: number;
   warnings: string[];
 }
@@ -63,6 +83,8 @@ interface RawBackupSnapshot {
   recurring_transactions: Record<string, unknown>[];
   account_sms_bindings: Record<string, unknown>[];
   sms_suggestions: Record<string, unknown>[];
+  prediction_corrections?: Record<string, unknown>[];
+  settings?: Record<string, string>;
 }
 
 const MAX_STORED_CHECKPOINTS = 10;
@@ -90,9 +112,35 @@ function parseJsonStringArray(raw: string | null | undefined): string[] {
       return parsed.map((item) => String(item).trim()).filter(Boolean);
     }
   } catch {
-    // ignore malformed tag JSON
+    // ignore malformed JSON
   }
   return [];
+}
+
+function parseNullableJsonStringArray(raw: string | null | undefined): string[] | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => String(item).trim()).filter(Boolean);
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  return null;
+}
+
+function readNonSecretSettings(): Record<string, string> {
+  const db = getDatabase();
+  const rows = db.getAllSync<{ key: string; value: string }>(
+    'SELECT key, value FROM sync_meta ORDER BY key ASC;'
+  );
+  const settings: Record<string, string> = {};
+  for (const r of rows) {
+    if (!r.key || isSecretMetaKey(r.key)) continue;
+    settings[r.key] = r.value;
+  }
+  return settings;
 }
 
 function listAllCategoriesForTransfer(): Category[] {
@@ -180,6 +228,7 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     };
   });
 
+  // Include ALL transactions (both active and soft-deleted) and attachments
   const txnRows = db.getAllSync<{
     id: string;
     date: string;
@@ -192,10 +241,10 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     exchange_rate: number;
     converted_amount: number;
     account_id: string;
-    account_name: string;
-    account_type: AccountType;
-    account_currency: string;
-    account_initial_balance: number;
+    account_name: string | null;
+    account_type: AccountType | null;
+    account_currency: string | null;
+    account_initial_balance: number | null;
     account_icon: string | null;
     account_color: string | null;
     account_note: string | null;
@@ -216,6 +265,7 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     payee: string | null;
     note: string | null;
     tags: string | null;
+    attachments: string | null;
     location_name: string | null;
     latitude: number | null;
     longitude: number | null;
@@ -225,6 +275,7 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     recurring_anchor_date: string | null;
     created_at: string;
     updated_at: string;
+    is_deleted: number;
   }>(
     `SELECT
        t.id,
@@ -262,6 +313,7 @@ export function buildJoinedExportBundle(): ExportBundleJson {
        t.payee,
        t.note,
        t.tags,
+       t.attachments,
        t.location_name,
        t.latitude,
        t.longitude,
@@ -270,14 +322,14 @@ export function buildJoinedExportBundle(): ExportBundleJson {
        r.interval_count AS recurring_interval,
        r.anchor_date AS recurring_anchor_date,
        t.created_at,
-       t.updated_at
+       t.updated_at,
+       t.is_deleted
      FROM transactions t
-     INNER JOIN accounts a ON t.account_id = a.id
+     LEFT JOIN accounts a ON t.account_id = a.id
      LEFT JOIN accounts ta ON t.to_account_id = ta.id
      LEFT JOIN categories c ON t.category_id = c.id
      LEFT JOIN categories pc ON c.parent_id = pc.id
      LEFT JOIN recurring_transactions r ON t.recurring_id = r.id
-     WHERE t.is_deleted = 0
      ORDER BY t.timestamp_unix DESC, t.created_at DESC;`
   );
 
@@ -303,10 +355,10 @@ export function buildJoinedExportBundle(): ExportBundleJson {
       exchange_rate: r.exchange_rate,
       converted_amount: r.converted_amount,
       account_id: r.account_id,
-      account_name: r.account_name,
-      account_type: r.account_type,
-      account_currency: r.account_currency,
-      account_initial_balance: r.account_initial_balance,
+      account_name: r.account_name ?? 'Unknown Account',
+      account_type: r.account_type ?? 'checking',
+      account_currency: r.account_currency ?? r.currency,
+      account_initial_balance: r.account_initial_balance ?? 0,
       account_icon: r.account_icon,
       account_color: r.account_color,
       account_note: r.account_note,
@@ -328,6 +380,7 @@ export function buildJoinedExportBundle(): ExportBundleJson {
       payee: r.payee,
       note: r.note,
       tags: parseJsonStringArray(r.tags),
+      attachments: parseNullableJsonStringArray(r.attachments),
       location_name: r.location_name,
       latitude: r.latitude,
       longitude: r.longitude,
@@ -337,8 +390,153 @@ export function buildJoinedExportBundle(): ExportBundleJson {
       recurring_anchor_date: r.recurring_anchor_date,
       created_at: r.created_at,
       updated_at: r.updated_at,
+      is_deleted: Boolean(r.is_deleted),
     };
   });
+
+  const recurringRows = db.getAllSync<{
+    id: string;
+    series_id: string;
+    type: TransactionType;
+    amount: number;
+    currency: string;
+    account_id: string;
+    to_account_id: string | null;
+    category_id: string | null;
+    payee: string | null;
+    note: string | null;
+    frequency: RecurringFrequency;
+    interval_count: number;
+    anchor_date: string;
+    scheduled_time: string | null;
+    timezone: string | null;
+    end_date: string | null;
+    next_due_date: string;
+    next_override_date: string | null;
+    auto_submit: number;
+    active: number;
+    created_at: string;
+    updated_at: string;
+  }>('SELECT * FROM recurring_transactions ORDER BY created_at ASC;');
+
+  const exportRecurring: ExportRecurringTransactionRecord[] = recurringRows.map((r) => ({
+    id: r.id,
+    series_id: r.series_id,
+    type: r.type,
+    amount: r.amount,
+    currency: r.currency,
+    account_id: r.account_id,
+    to_account_id: r.to_account_id,
+    category_id: r.category_id,
+    payee: r.payee,
+    note: r.note,
+    frequency: r.frequency,
+    interval_count: r.interval_count,
+    anchor_date: r.anchor_date,
+    scheduled_time: r.scheduled_time,
+    timezone: r.timezone,
+    end_date: r.end_date,
+    next_due_date: r.next_due_date,
+    next_override_date: r.next_override_date,
+    auto_submit: Boolean(r.auto_submit),
+    active: Boolean(r.active),
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  }));
+
+  const predRows = db.getAllSync<{
+    id: string;
+    source: PredictionCorrectionSource;
+    field: PredictionCorrectionField;
+    predicted_value: string | null;
+    corrected_value: string | null;
+    context_json: string | null;
+    transaction_id: string | null;
+    sms_suggestion_id: string | null;
+    created_at: string;
+  }>('SELECT * FROM prediction_corrections ORDER BY created_at DESC;');
+
+  const exportPredictions: ExportPredictionCorrectionRecord[] = predRows.map((p) => ({
+    id: p.id,
+    source: p.source,
+    field: p.field,
+    predicted_value: p.predicted_value,
+    corrected_value: p.corrected_value,
+    context_json: p.context_json,
+    transaction_id: p.transaction_id,
+    sms_suggestion_id: p.sms_suggestion_id,
+    created_at: p.created_at,
+  }));
+
+  const smsBindingRows = db.getAllSync<ExportAccountSmsBindingRecord>(
+    'SELECT * FROM account_sms_bindings ORDER BY created_at ASC;'
+  );
+
+  const smsSuggestionRows = db.getAllSync<{
+    id: string;
+    sms_id: string;
+    account_id: string;
+    sender_address: string;
+    sms_date_ms: number;
+    date: string;
+    time: string;
+    type: TransactionType;
+    amount: number;
+    currency: string;
+    original_amount: number | null;
+    original_currency: string | null;
+    merchant: string | null;
+    merchant_raw: string | null;
+    category_id: string | null;
+    predicted_category_id: string | null;
+    remaining_balance: number | null;
+    balance_currency: string | null;
+    note: string | null;
+    raw_body: string;
+    rule_id: string;
+    status: SmsSuggestionStatus;
+    transaction_id: string | null;
+    duplicate_of_txn_id: string | null;
+    location_name: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    created_at: string;
+    updated_at: string;
+  }>('SELECT * FROM sms_suggestions ORDER BY sms_date_ms DESC;');
+
+  const exportSmsSuggestions: ExportSmsSuggestionRecord[] = smsSuggestionRows.map((s) => ({
+    id: s.id,
+    sms_id: s.sms_id,
+    account_id: s.account_id,
+    sender_address: s.sender_address,
+    sms_date_ms: s.sms_date_ms,
+    date: s.date,
+    time: s.time,
+    type: s.type,
+    amount: s.amount,
+    currency: s.currency,
+    original_amount: s.original_amount,
+    original_currency: s.original_currency,
+    merchant: s.merchant,
+    merchant_raw: s.merchant_raw,
+    category_id: s.category_id,
+    predicted_category_id: s.predicted_category_id,
+    remaining_balance: s.remaining_balance,
+    balance_currency: s.balance_currency,
+    note: s.note,
+    raw_body: s.raw_body,
+    rule_id: s.rule_id,
+    status: s.status,
+    transaction_id: s.transaction_id,
+    duplicate_of_txn_id: s.duplicate_of_txn_id,
+    location_name: s.location_name,
+    latitude: s.latitude,
+    longitude: s.longitude,
+    created_at: s.created_at,
+    updated_at: s.updated_at,
+  }));
+
+  const settings = readNonSecretSettings();
 
   return {
     schema_version: EXPORT_SCHEMA_VERSION,
@@ -358,32 +556,31 @@ export function buildJoinedExportBundle(): ExportBundleJson {
     })),
     categories: exportCategories,
     transactions: exportTransactions,
-  };
-}
-
-export function exportTransactionsCsv(): ExportResult {
-  const bundle = buildJoinedExportBundle();
-  return {
-    format: 'csv',
-    fileName: `finn-export-${formatExportTimestamp()}.csv`,
-    mimeType: 'text/csv',
-    content: serializeJoinedCsv(bundle.transactions),
-    transactionCount: bundle.transactions.length,
-    accountCount: bundle.accounts.length,
-    categoryCount: bundle.categories.length,
+    recurring_transactions: exportRecurring,
+    prediction_corrections: exportPredictions,
+    account_sms_bindings: smsBindingRows,
+    sms_suggestions: exportSmsSuggestions,
+    settings,
   };
 }
 
 export function exportTransactionsJson(): ExportResult {
   const bundle = buildJoinedExportBundle();
+  const deletedTransactionCount = bundle.transactions.filter((t) => t.is_deleted).length;
   return {
     format: 'json',
     fileName: `finn-export-${formatExportTimestamp()}.json`,
     mimeType: 'application/json',
     content: serializeExportJson(bundle),
     transactionCount: bundle.transactions.length,
+    deletedTransactionCount,
     accountCount: bundle.accounts.length,
     categoryCount: bundle.categories.length,
+    recurringCount: bundle.recurring_transactions.length,
+    predictionCorrectionCount: bundle.prediction_corrections.length,
+    smsBindingCount: bundle.account_sms_bindings.length,
+    smsSuggestionCount: bundle.sms_suggestions.length,
+    settingsCount: Object.keys(bundle.settings).length,
   };
 }
 
@@ -405,11 +602,15 @@ export function createBackupCheckpoint(
     'SELECT * FROM account_sms_bindings;'
   );
   const suggestions = db.getAllSync<Record<string, unknown>>('SELECT * FROM sms_suggestions;');
+  const predictions = db.getAllSync<Record<string, unknown>>(
+    'SELECT * FROM prediction_corrections;'
+  );
+  const settings = readNonSecretSettings();
 
   const activeTxnCount = transactions.filter((t) => !t.is_deleted).length;
 
   const snapshot: RawBackupSnapshot = {
-    schema_version: 'finn-mobile-backup-v1',
+    schema_version: 'finn-mobile-backup-v2',
     created_at: createdAt,
     accounts,
     categories,
@@ -417,6 +618,8 @@ export function createBackupCheckpoint(
     recurring_transactions: recurring,
     account_sms_bindings: bindings,
     sms_suggestions: suggestions,
+    prediction_corrections: predictions,
+    settings,
   };
 
   db.withTransactionSync(() => {
@@ -489,6 +692,12 @@ export function previewImportText(rawText: string, mode: ImportMode): ImportPrev
     accountCount: plan.accounts.length,
     categoryCount: plan.categories.length,
     transactionCount: plan.transactions.length,
+    deletedTransactionCount: plan.transactions.filter((t) => t.is_deleted).length,
+    recurringCount: plan.recurring_transactions.length,
+    predictionCorrectionCount: plan.prediction_corrections.length,
+    smsBindingCount: plan.account_sms_bindings.length,
+    smsSuggestionCount: plan.sms_suggestions.length,
+    settingsCount: Object.keys(plan.settings).length,
     skippedRows: plan.skippedRows,
     warnings: plan.warnings,
   };
@@ -515,16 +724,19 @@ export function importTransactionsFromText(
 
   db.withTransactionSync(() => {
     if (mode === 'overwrite') {
-      const preservedRecurring = db.getAllSync<Record<string, unknown>>(
-        'SELECT * FROM recurring_transactions;'
-      );
-      const preservedBindings = db.getAllSync<Record<string, unknown>>(
-        'SELECT * FROM account_sms_bindings;'
-      );
+      const preservedRecurring = plan.hasRecurringTransactions
+        ? []
+        : db.getAllSync<Record<string, unknown>>('SELECT * FROM recurring_transactions;');
+      const preservedBindings = plan.hasAccountSmsBindings
+        ? []
+        : db.getAllSync<Record<string, unknown>>('SELECT * FROM account_sms_bindings;');
 
       db.execSync('DELETE FROM sms_suggestions;');
       db.execSync('DELETE FROM account_sms_bindings;');
       db.execSync('DELETE FROM recurring_transactions;');
+      if (plan.hasPredictionCorrections) {
+        db.execSync('DELETE FROM prediction_corrections;');
+      }
       db.execSync('DELETE FROM transactions;');
       db.execSync('DELETE FROM categories;');
       db.execSync('DELETE FROM accounts;');
@@ -595,7 +807,7 @@ export function importTransactionsFromText(
              account_id, to_account_id, category_id, date, time, timezone, timestamp_unix,
              payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
              created_at, updated_at, is_deleted
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0);`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             txn.id,
             txn.type,
@@ -613,84 +825,220 @@ export function importTransactionsFromText(
             txn.payee,
             txn.note,
             JSON.stringify(txn.tags),
+            txn.attachments ? JSON.stringify(txn.attachments) : null,
             txn.location_name,
             txn.latitude,
             txn.longitude,
             txn.recurring_id,
             txn.created_at,
             txn.updated_at,
+            txn.is_deleted ? 1 : 0,
           ]
         );
       }
 
-      // Re-attach recurring rules & SMS bindings whose accounts still exist after overwrite
-      for (const rec of preservedRecurring) {
-        const accId = String(rec.account_id || '');
-        const toAccId = rec.to_account_id ? String(rec.to_account_id) : null;
-        if (!importedAccountIds.has(accId)) continue;
-        if (toAccId && !importedAccountIds.has(toAccId)) continue;
-        const catId =
-          rec.category_id && importedCategoryIds.has(String(rec.category_id))
-            ? String(rec.category_id)
-            : null;
-        db.runSync(
-          `INSERT INTO recurring_transactions (
-             id, series_id, type, amount, currency, account_id, to_account_id, category_id,
-             payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
-             end_date, next_due_date, next_override_date, auto_submit, active, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            rec.id as string,
-            rec.series_id as string,
-            rec.type as string,
-            rec.amount as number,
-            rec.currency as string,
-            accId,
-            toAccId,
-            catId,
-            (rec.payee as string | null) ?? null,
-            (rec.note as string | null) ?? null,
-            rec.frequency as string,
-            rec.interval_count as number,
-            rec.anchor_date as string,
-            (rec.scheduled_time as string | null) ?? null,
-            (rec.timezone as string | null) ?? null,
-            (rec.end_date as string | null) ?? null,
-            rec.next_due_date as string,
-            (rec.next_override_date as string | null) ?? null,
-            rec.auto_submit as number,
-            rec.active as number,
-            rec.created_at as string,
-            rec.updated_at as string,
-          ]
-        );
+      if (plan.hasRecurringTransactions) {
+        for (const rec of plan.recurring_transactions) {
+          db.runSync(
+            `INSERT INTO recurring_transactions (
+               id, series_id, type, amount, currency, account_id, to_account_id, category_id,
+               payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
+               end_date, next_due_date, next_override_date, auto_submit, active, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              rec.id,
+              rec.series_id,
+              rec.type,
+              rec.amount,
+              rec.currency,
+              rec.account_id,
+              rec.to_account_id,
+              rec.category_id,
+              rec.payee,
+              rec.note,
+              rec.frequency,
+              rec.interval_count,
+              rec.anchor_date,
+              rec.scheduled_time,
+              rec.timezone,
+              rec.end_date,
+              rec.next_due_date,
+              rec.next_override_date,
+              rec.auto_submit ? 1 : 0,
+              rec.active ? 1 : 0,
+              rec.created_at,
+              rec.updated_at,
+            ]
+          );
+        }
+      } else {
+        // Re-attach recurring rules whose accounts still exist after overwrite from v1/CSV
+        for (const rec of preservedRecurring) {
+          const accId = String(rec.account_id || '');
+          const toAccId = rec.to_account_id ? String(rec.to_account_id) : null;
+          if (!importedAccountIds.has(accId)) continue;
+          if (toAccId && !importedAccountIds.has(toAccId)) continue;
+          const catId =
+            rec.category_id && importedCategoryIds.has(String(rec.category_id))
+              ? String(rec.category_id)
+              : null;
+          db.runSync(
+            `INSERT INTO recurring_transactions (
+               id, series_id, type, amount, currency, account_id, to_account_id, category_id,
+               payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
+               end_date, next_due_date, next_override_date, auto_submit, active, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              rec.id as string,
+              rec.series_id as string,
+              rec.type as string,
+              rec.amount as number,
+              rec.currency as string,
+              accId,
+              toAccId,
+              catId,
+              (rec.payee as string | null) ?? null,
+              (rec.note as string | null) ?? null,
+              rec.frequency as string,
+              rec.interval_count as number,
+              rec.anchor_date as string,
+              (rec.scheduled_time as string | null) ?? null,
+              (rec.timezone as string | null) ?? null,
+              (rec.end_date as string | null) ?? null,
+              rec.next_due_date as string,
+              (rec.next_override_date as string | null) ?? null,
+              rec.auto_submit as number,
+              rec.active as number,
+              rec.created_at as string,
+              rec.updated_at as string,
+            ]
+          );
+        }
       }
 
-      for (const b of preservedBindings) {
-        const accId = String(b.account_id || '');
-        if (!importedAccountIds.has(accId)) continue;
-        db.runSync(
-          `INSERT INTO account_sms_bindings (
-             account_id, thread_id, sender_address, min_date_ms,
-             last_sms_balance, last_sms_balance_currency, last_sms_balance_date_ms,
-             dismissed_balance_date_ms, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            accId,
-            b.thread_id as string,
-            b.sender_address as string,
-            b.min_date_ms as number,
-            (b.last_sms_balance as number | null) ?? null,
-            (b.last_sms_balance_currency as string | null) ?? null,
-            (b.last_sms_balance_date_ms as number | null) ?? null,
-            (b.dismissed_balance_date_ms as number | null) ?? null,
-            b.created_at as string,
-            b.updated_at as string,
-          ]
-        );
+      if (plan.hasAccountSmsBindings) {
+        for (const b of plan.account_sms_bindings) {
+          db.runSync(
+            `INSERT INTO account_sms_bindings (
+               account_id, thread_id, sender_address, min_date_ms,
+               last_sms_balance, last_sms_balance_currency, last_sms_balance_date_ms,
+               dismissed_balance_date_ms, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              b.account_id,
+              b.thread_id,
+              b.sender_address,
+              b.min_date_ms,
+              b.last_sms_balance,
+              b.last_sms_balance_currency,
+              b.last_sms_balance_date_ms,
+              b.dismissed_balance_date_ms,
+              b.created_at,
+              b.updated_at,
+            ]
+          );
+        }
+      } else {
+        for (const b of preservedBindings) {
+          const accId = String(b.account_id || '');
+          if (!importedAccountIds.has(accId)) continue;
+          db.runSync(
+            `INSERT INTO account_sms_bindings (
+               account_id, thread_id, sender_address, min_date_ms,
+               last_sms_balance, last_sms_balance_currency, last_sms_balance_date_ms,
+               dismissed_balance_date_ms, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              accId,
+              b.thread_id as string,
+              b.sender_address as string,
+              b.min_date_ms as number,
+              (b.last_sms_balance as number | null) ?? null,
+              (b.last_sms_balance_currency as string | null) ?? null,
+              (b.last_sms_balance_date_ms as number | null) ?? null,
+              (b.dismissed_balance_date_ms as number | null) ?? null,
+              b.created_at as string,
+              b.updated_at as string,
+            ]
+          );
+        }
+      }
+
+      if (plan.hasSmsSuggestions) {
+        for (const s of plan.sms_suggestions) {
+          db.runSync(
+            `INSERT INTO sms_suggestions (
+               id, sms_id, account_id, sender_address, sms_date_ms, date, time, type,
+               amount, currency, original_amount, original_currency, merchant, merchant_raw,
+               category_id, predicted_category_id, remaining_balance, balance_currency,
+               note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id,
+               location_name, latitude, longitude, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              s.id,
+              s.sms_id,
+              s.account_id,
+              s.sender_address,
+              s.sms_date_ms,
+              s.date,
+              s.time,
+              s.type,
+              s.amount,
+              s.currency,
+              s.original_amount,
+              s.original_currency,
+              s.merchant,
+              s.merchant_raw,
+              s.category_id,
+              s.predicted_category_id,
+              s.remaining_balance,
+              s.balance_currency,
+              s.note,
+              s.raw_body,
+              s.rule_id,
+              s.status,
+              s.transaction_id,
+              s.duplicate_of_txn_id,
+              s.location_name,
+              s.latitude,
+              s.longitude,
+              s.created_at,
+              s.updated_at,
+            ]
+          );
+        }
+      }
+
+      if (plan.hasPredictionCorrections) {
+        for (const p of plan.prediction_corrections) {
+          db.runSync(
+            `INSERT INTO prediction_corrections (
+               id, source, field, predicted_value, corrected_value,
+               context_json, transaction_id, sms_suggestion_id, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              p.id,
+              p.source,
+              p.field,
+              p.predicted_value,
+              p.corrected_value,
+              p.context_json,
+              p.transaction_id,
+              p.sms_suggestion_id,
+              p.created_at,
+            ]
+          );
+        }
+      }
+
+      if (plan.hasSettings) {
+        for (const [k, v] of Object.entries(plan.settings)) {
+          if (isSecretMetaKey(k)) continue;
+          db.runSync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?);', [k, v]);
+        }
       }
     } else {
-      // Merge mode: upsert accounts, categories, and transactions
+      // Merge mode: upsert all imported tables cleanly
       for (const acc of plan.accounts) {
         db.runSync(
           `INSERT INTO accounts (
@@ -760,7 +1108,7 @@ export function importTransactionsFromText(
              account_id, to_account_id, category_id, date, time, timezone, timestamp_unix,
              payee, note, tags, attachments, location_name, latitude, longitude, recurring_id,
              created_at, updated_at, is_deleted
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              type = excluded.type,
              amount = excluded.amount,
@@ -777,12 +1125,13 @@ export function importTransactionsFromText(
              payee = excluded.payee,
              note = excluded.note,
              tags = excluded.tags,
+             attachments = excluded.attachments,
              location_name = excluded.location_name,
              latitude = excluded.latitude,
              longitude = excluded.longitude,
              recurring_id = excluded.recurring_id,
              updated_at = excluded.updated_at,
-             is_deleted = 0;`,
+             is_deleted = excluded.is_deleted;`,
           [
             txn.id,
             txn.type,
@@ -800,14 +1149,205 @@ export function importTransactionsFromText(
             txn.payee,
             txn.note,
             JSON.stringify(txn.tags),
+            txn.attachments ? JSON.stringify(txn.attachments) : null,
             txn.location_name,
             txn.latitude,
             txn.longitude,
             txn.recurring_id,
             txn.created_at,
             txn.updated_at,
+            txn.is_deleted ? 1 : 0,
           ]
         );
+      }
+
+      for (const rec of plan.recurring_transactions) {
+        db.runSync(
+          `INSERT INTO recurring_transactions (
+             id, series_id, type, amount, currency, account_id, to_account_id, category_id,
+             payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
+             end_date, next_due_date, next_override_date, auto_submit, active, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             series_id = excluded.series_id,
+             type = excluded.type,
+             amount = excluded.amount,
+             currency = excluded.currency,
+             account_id = excluded.account_id,
+             to_account_id = excluded.to_account_id,
+             category_id = excluded.category_id,
+             payee = excluded.payee,
+             note = excluded.note,
+             frequency = excluded.frequency,
+             interval_count = excluded.interval_count,
+             anchor_date = excluded.anchor_date,
+             scheduled_time = excluded.scheduled_time,
+             timezone = excluded.timezone,
+             end_date = excluded.end_date,
+             next_due_date = excluded.next_due_date,
+             next_override_date = excluded.next_override_date,
+             auto_submit = excluded.auto_submit,
+             active = excluded.active,
+             updated_at = excluded.updated_at;`,
+          [
+            rec.id,
+            rec.series_id,
+            rec.type,
+            rec.amount,
+            rec.currency,
+            rec.account_id,
+            rec.to_account_id,
+            rec.category_id,
+            rec.payee,
+            rec.note,
+            rec.frequency,
+            rec.interval_count,
+            rec.anchor_date,
+            rec.scheduled_time,
+            rec.timezone,
+            rec.end_date,
+            rec.next_due_date,
+            rec.next_override_date,
+            rec.auto_submit ? 1 : 0,
+            rec.active ? 1 : 0,
+            rec.created_at,
+            rec.updated_at,
+          ]
+        );
+      }
+
+      for (const b of plan.account_sms_bindings) {
+        db.runSync(
+          `INSERT INTO account_sms_bindings (
+             account_id, thread_id, sender_address, min_date_ms,
+             last_sms_balance, last_sms_balance_currency, last_sms_balance_date_ms,
+             dismissed_balance_date_ms, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id) DO UPDATE SET
+             thread_id = excluded.thread_id,
+             sender_address = excluded.sender_address,
+             min_date_ms = excluded.min_date_ms,
+             last_sms_balance = excluded.last_sms_balance,
+             last_sms_balance_currency = excluded.last_sms_balance_currency,
+             last_sms_balance_date_ms = excluded.last_sms_balance_date_ms,
+             dismissed_balance_date_ms = excluded.dismissed_balance_date_ms,
+             updated_at = excluded.updated_at;`,
+          [
+            b.account_id,
+            b.thread_id,
+            b.sender_address,
+            b.min_date_ms,
+            b.last_sms_balance,
+            b.last_sms_balance_currency,
+            b.last_sms_balance_date_ms,
+            b.dismissed_balance_date_ms,
+            b.created_at,
+            b.updated_at,
+          ]
+        );
+      }
+
+      for (const s of plan.sms_suggestions) {
+        db.runSync(
+          `INSERT INTO sms_suggestions (
+             id, sms_id, account_id, sender_address, sms_date_ms, date, time, type,
+             amount, currency, original_amount, original_currency, merchant, merchant_raw,
+             category_id, predicted_category_id, remaining_balance, balance_currency,
+             note, raw_body, rule_id, status, transaction_id, duplicate_of_txn_id,
+             location_name, latitude, longitude, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, sms_id) DO UPDATE SET
+             sender_address = excluded.sender_address,
+             sms_date_ms = excluded.sms_date_ms,
+             date = excluded.date,
+             time = excluded.time,
+             type = excluded.type,
+             amount = excluded.amount,
+             currency = excluded.currency,
+             original_amount = excluded.original_amount,
+             original_currency = excluded.original_currency,
+             merchant = excluded.merchant,
+             merchant_raw = excluded.merchant_raw,
+             category_id = excluded.category_id,
+             predicted_category_id = excluded.predicted_category_id,
+             remaining_balance = excluded.remaining_balance,
+             balance_currency = excluded.balance_currency,
+             note = excluded.note,
+             raw_body = excluded.raw_body,
+             rule_id = excluded.rule_id,
+             status = excluded.status,
+             transaction_id = excluded.transaction_id,
+             duplicate_of_txn_id = excluded.duplicate_of_txn_id,
+             location_name = excluded.location_name,
+             latitude = excluded.latitude,
+             longitude = excluded.longitude,
+             updated_at = excluded.updated_at;`,
+          [
+            s.id,
+            s.sms_id,
+            s.account_id,
+            s.sender_address,
+            s.sms_date_ms,
+            s.date,
+            s.time,
+            s.type,
+            s.amount,
+            s.currency,
+            s.original_amount,
+            s.original_currency,
+            s.merchant,
+            s.merchant_raw,
+            s.category_id,
+            s.predicted_category_id,
+            s.remaining_balance,
+            s.balance_currency,
+            s.note,
+            s.raw_body,
+            s.rule_id,
+            s.status,
+            s.transaction_id,
+            s.duplicate_of_txn_id,
+            s.location_name,
+            s.latitude,
+            s.longitude,
+            s.created_at,
+            s.updated_at,
+          ]
+        );
+      }
+
+      for (const p of plan.prediction_corrections) {
+        db.runSync(
+          `INSERT INTO prediction_corrections (
+             id, source, field, predicted_value, corrected_value,
+             context_json, transaction_id, sms_suggestion_id, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             source = excluded.source,
+             field = excluded.field,
+             predicted_value = excluded.predicted_value,
+             corrected_value = excluded.corrected_value,
+             context_json = COALESCE(excluded.context_json, prediction_corrections.context_json),
+             transaction_id = COALESCE(excluded.transaction_id, prediction_corrections.transaction_id),
+             sms_suggestion_id = COALESCE(excluded.sms_suggestion_id, prediction_corrections.sms_suggestion_id),
+             created_at = excluded.created_at;`,
+          [
+            p.id,
+            p.source,
+            p.field,
+            p.predicted_value,
+            p.corrected_value,
+            p.context_json,
+            p.transaction_id,
+            p.sms_suggestion_id,
+            p.created_at,
+          ]
+        );
+      }
+
+      for (const [k, v] of Object.entries(plan.settings)) {
+        if (isSecretMetaKey(k)) continue;
+        db.runSync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?);', [k, v]);
       }
     }
   });
@@ -818,6 +1358,12 @@ export function importTransactionsFromText(
     accountCount: plan.accounts.length,
     categoryCount: plan.categories.length,
     transactionCount: plan.transactions.length,
+    deletedTransactionCount: plan.transactions.filter((t) => t.is_deleted).length,
+    recurringCount: plan.recurring_transactions.length,
+    predictionCorrectionCount: plan.prediction_corrections.length,
+    smsBindingCount: plan.account_sms_bindings.length,
+    smsSuggestionCount: plan.sms_suggestions.length,
+    settingsCount: Object.keys(plan.settings).length,
     skippedRows: plan.skippedRows,
     warnings: plan.warnings,
     backupCheckpoint,
@@ -876,11 +1422,16 @@ export function rollbackToBackupCheckpoint(backupId: string): RollbackResult {
   const recurring = snapshot.recurring_transactions || [];
   const bindings = snapshot.account_sms_bindings || [];
   const suggestions = snapshot.sms_suggestions || [];
+  const predictions = snapshot.prediction_corrections;
+  const settings = snapshot.settings;
 
   db.withTransactionSync(() => {
     db.execSync('DELETE FROM sms_suggestions;');
     db.execSync('DELETE FROM account_sms_bindings;');
     db.execSync('DELETE FROM recurring_transactions;');
+    if (Array.isArray(predictions)) {
+      db.execSync('DELETE FROM prediction_corrections;');
+    }
     db.execSync('DELETE FROM transactions;');
     db.execSync('DELETE FROM categories;');
     db.execSync('DELETE FROM accounts;');
@@ -1060,6 +1611,35 @@ export function rollbackToBackupCheckpoint(backupId: string): RollbackResult {
           s.updated_at as string,
         ]
       );
+    }
+
+    if (Array.isArray(predictions)) {
+      for (const p of predictions) {
+        db.runSync(
+          `INSERT INTO prediction_corrections (
+             id, source, field, predicted_value, corrected_value,
+             context_json, transaction_id, sms_suggestion_id, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            p.id as string,
+            p.source as string,
+            p.field as string,
+            (p.predicted_value as string | null) ?? null,
+            (p.corrected_value as string | null) ?? null,
+            (p.context_json as string | null) ?? null,
+            (p.transaction_id as string | null) ?? null,
+            (p.sms_suggestion_id as string | null) ?? null,
+            p.created_at as string,
+          ]
+        );
+      }
+    }
+
+    if (settings && typeof settings === 'object') {
+      for (const [k, v] of Object.entries(settings)) {
+        if (!k || isSecretMetaKey(k) || v === null || v === undefined) continue;
+        db.runSync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?);', [k, String(v)]);
+      }
     }
   });
 

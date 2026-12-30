@@ -1,3 +1,4 @@
+import { Palette } from '@/constants/design-tokens';
 import type { Transaction, TransactionType } from '@/db/types';
 
 export interface TransactionAppearance {
@@ -13,19 +14,19 @@ export function getTransactionAppearance(
   if (type === 'income') {
     return {
       sign: '+',
-      amountColor: '#2E7D32',
+      amountColor: Palette.income,
       icon: opts?.categoryIcon || '💰',
     };
   }
   if (type === 'transfer') {
     if (opts?.isTransferIn) {
-      return { sign: '+', amountColor: '#2E7D32', icon: '🔁' };
+      return { sign: '+', amountColor: Palette.income, icon: '🔁' };
     }
-    return { sign: '-', amountColor: '#1976D2', icon: '🔁' };
+    return { sign: '-', amountColor: Palette.transfer, icon: '🔁' };
   }
   return {
     sign: '-',
-    amountColor: '#D32F2F',
+    amountColor: Palette.expense,
     icon: opts?.categoryIcon || '💸',
   };
 }

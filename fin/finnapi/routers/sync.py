@@ -65,7 +65,7 @@ async def sync_push(
                     detail=(
                         f"Conflict: server has changes from device '{state['last_push_device_id']}' "
                         f"pushed at {state['last_push_at'].isoformat()}. "
-                        f"Run 'finn sync pull' first, or 'finn sync push --force' to overwrite."
+                        "Pull server changes first, or retry push with force=true to overwrite."
                     ),
                 )
 
@@ -112,15 +112,16 @@ async def sync_push(
                 await conn.execute(
                     """
                     INSERT INTO categories (
-                        id, user_id, name, parent_id, icon, color, is_system, archived,
+                        id, user_id, name, parent_id, icon, color, kind, is_system, archived,
                         created_at, updated_at
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                     ON CONFLICT (user_id, id) DO UPDATE SET
                         name = EXCLUDED.name,
                         parent_id = EXCLUDED.parent_id,
                         icon = EXCLUDED.icon,
                         color = EXCLUDED.color,
+                        kind = COALESCE(EXCLUDED.kind, categories.kind),
                         archived = EXCLUDED.archived,
                         updated_at = EXCLUDED.updated_at
                     WHERE categories.updated_at <= EXCLUDED.updated_at
@@ -131,6 +132,7 @@ async def sync_push(
                     c.parent_id,
                     c.icon,
                     c.color,
+                    c.kind,
                     c.is_system,
                     c.archived,
                     cr_at,
@@ -147,15 +149,15 @@ async def sync_push(
                         id, user_id, type, amount, currency, exchange_rate, converted_amount,
                         account_id, to_account_id, category_id,
                         date, time, timezone, timestamp_unix, payee, note,
-                        tags, attachments, location_name, latitude, longitude,
+                        tags, attachments, location_name, latitude, longitude, recurring_id,
                         created_at, updated_at, is_deleted
                     )
                     VALUES (
                         $1, $2, $3, $4, $5, $6, $7,
                         $8, $9, $10,
                         $11, $12, $13, $14, $15, $16,
-                        $17::jsonb, $18::jsonb, $19, $20, $21,
-                        $22, $23, $24
+                        $17::jsonb, $18::jsonb, $19, $20, $21, $22,
+                        $23, $24, $25
                     )
                     ON CONFLICT (user_id, id) DO UPDATE SET
                         type = EXCLUDED.type,
@@ -177,6 +179,7 @@ async def sync_push(
                         location_name = EXCLUDED.location_name,
                         latitude = EXCLUDED.latitude,
                         longitude = EXCLUDED.longitude,
+                        recurring_id = EXCLUDED.recurring_id,
                         updated_at = EXCLUDED.updated_at,
                         is_deleted = EXCLUDED.is_deleted
                     WHERE transactions.updated_at <= EXCLUDED.updated_at
@@ -202,12 +205,111 @@ async def sync_push(
                     t.location_name,
                     t.latitude,
                     t.longitude,
+                    t.recurring_id,
                     t.created_at,
                     t.updated_at,
                     t.is_deleted,
                 )
 
-            # 5. Record device and sync_state
+            # 5. Upsert Recurring Transactions
+            for r in req.recurring_transactions:
+                await conn.execute(
+                    """
+                    INSERT INTO recurring_transactions (
+                        id, user_id, series_id, type, amount, currency,
+                        account_id, to_account_id, category_id, payee, note,
+                        frequency, interval_count, anchor_date, scheduled_time, timezone,
+                        end_date, next_due_date, next_override_date, auto_submit, active,
+                        created_at, updated_at
+                    )
+                    VALUES (
+                        $1, $2, $3, $4, $5, $6,
+                        $7, $8, $9, $10, $11,
+                        $12, $13, $14, $15, $16,
+                        $17, $18, $19, $20, $21,
+                        $22, $23
+                    )
+                    ON CONFLICT (user_id, id) DO UPDATE SET
+                        series_id = EXCLUDED.series_id,
+                        type = EXCLUDED.type,
+                        amount = EXCLUDED.amount,
+                        currency = EXCLUDED.currency,
+                        account_id = EXCLUDED.account_id,
+                        to_account_id = EXCLUDED.to_account_id,
+                        category_id = EXCLUDED.category_id,
+                        payee = EXCLUDED.payee,
+                        note = EXCLUDED.note,
+                        frequency = EXCLUDED.frequency,
+                        interval_count = EXCLUDED.interval_count,
+                        anchor_date = EXCLUDED.anchor_date,
+                        scheduled_time = EXCLUDED.scheduled_time,
+                        timezone = EXCLUDED.timezone,
+                        end_date = EXCLUDED.end_date,
+                        next_due_date = EXCLUDED.next_due_date,
+                        next_override_date = EXCLUDED.next_override_date,
+                        auto_submit = EXCLUDED.auto_submit,
+                        active = EXCLUDED.active,
+                        updated_at = EXCLUDED.updated_at
+                    WHERE recurring_transactions.updated_at <= EXCLUDED.updated_at
+                    """,
+                    r.id,
+                    user.id,
+                    r.series_id,
+                    r.type,
+                    r.amount,
+                    r.currency.upper(),
+                    r.account_id,
+                    r.to_account_id,
+                    r.category_id,
+                    r.payee,
+                    r.note,
+                    r.frequency,
+                    r.interval_count,
+                    r.anchor_date,
+                    r.scheduled_time,
+                    r.timezone,
+                    r.end_date,
+                    r.next_due_date,
+                    r.next_override_date,
+                    r.auto_submit,
+                    r.active,
+                    r.created_at,
+                    r.updated_at,
+                )
+
+            # 6. Upsert Prediction Corrections
+            for p in req.prediction_corrections:
+                await conn.execute(
+                    """
+                    INSERT INTO prediction_corrections (
+                        id, user_id, source, field, predicted_value, corrected_value,
+                        context_json, transaction_id, sms_suggestion_id, created_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    ON CONFLICT (user_id, id) DO UPDATE SET
+                        source = EXCLUDED.source,
+                        field = EXCLUDED.field,
+                        predicted_value = EXCLUDED.predicted_value,
+                        corrected_value = EXCLUDED.corrected_value,
+                        context_json = COALESCE(EXCLUDED.context_json, prediction_corrections.context_json),
+                        transaction_id = COALESCE(EXCLUDED.transaction_id, prediction_corrections.transaction_id),
+                        sms_suggestion_id = COALESCE(EXCLUDED.sms_suggestion_id, prediction_corrections.sms_suggestion_id),
+                        created_at = EXCLUDED.created_at
+                    WHERE prediction_corrections.created_at <= EXCLUDED.created_at
+                    """,
+                    p.id,
+                    user.id,
+                    p.source,
+                    p.field,
+                    p.predicted_value,
+                    p.corrected_value,
+                    p.context_json,
+                    p.transaction_id,
+                    p.sms_suggestion_id,
+                    p.created_at,
+                )
+
+            # 7. Record device and sync_state
             await conn.execute(
                 """
                 INSERT INTO devices (device_id, user_id, last_push_at)
@@ -237,6 +339,8 @@ async def sync_push(
         pushed_accounts=len(req.accounts),
         pushed_categories=len(req.categories),
         pushed_transactions=len(req.transactions),
+        pushed_recurring_transactions=len(req.recurring_transactions),
+        pushed_prediction_corrections=len(req.prediction_corrections),
         server_push_at=now_utc,
     )
 
@@ -261,11 +365,15 @@ async def sync_pull(
             acct_where = "WHERE user_id = $1"
             cat_where = "WHERE user_id = $1"
             txn_where = "WHERE user_id = $1"
+            rec_where = "WHERE user_id = $1"
+            pred_where = "WHERE user_id = $1"
             params = [user.id]
         else:
             acct_where = "WHERE user_id = $1 AND updated_at > $2"
             cat_where = "WHERE user_id = $1 AND updated_at > $2"
             txn_where = "WHERE user_id = $1 AND updated_at > $2"
+            rec_where = "WHERE user_id = $1 AND updated_at > $2"
+            pred_where = "WHERE user_id = $1 AND created_at > $2"
             params = [user.id, req.since]
 
         acct_rows = await conn.fetch(
@@ -279,7 +387,8 @@ async def sync_pull(
 
         cat_rows = await conn.fetch(
             f"""
-            SELECT id, name, parent_id, icon, color, is_system, archived, created_at, updated_at
+            SELECT id, name, parent_id, icon, color, kind, is_system, archived,
+                   created_at, updated_at
             FROM categories {cat_where}
             """,
             *params,
@@ -290,9 +399,29 @@ async def sync_pull(
             SELECT id, type, amount, currency, exchange_rate, converted_amount,
                    account_id, to_account_id, category_id,
                    date, time, timezone, timestamp_unix, payee, note,
-                   tags, attachments, location_name, latitude, longitude,
+                   tags, attachments, location_name, latitude, longitude, recurring_id,
                    created_at, updated_at, is_deleted
             FROM transactions {txn_where}
+            """,
+            *params,
+        )
+
+        rec_rows = await conn.fetch(
+            f"""
+            SELECT id, series_id, type, amount, currency, account_id, to_account_id, category_id,
+                   payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
+                   end_date, next_due_date, next_override_date, auto_submit, active,
+                   created_at, updated_at
+            FROM recurring_transactions {rec_where}
+            """,
+            *params,
+        )
+
+        pred_rows = await conn.fetch(
+            f"""
+            SELECT id, source, field, predicted_value, corrected_value,
+                   context_json, transaction_id, sms_suggestion_id, created_at
+            FROM prediction_corrections {pred_where}
             """,
             *params,
         )
@@ -318,6 +447,8 @@ async def sync_pull(
             accounts=[_clean(dict(r)) for r in acct_rows],
             categories=[_clean(dict(r)) for r in cat_rows],
             transactions=[_clean(dict(r)) for r in txn_rows],
+            recurring_transactions=[_clean(dict(r)) for r in rec_rows],
+            prediction_corrections=[_clean(dict(r)) for r in pred_rows],
             server_time=now_utc,
             last_push_device_id=last_device,
         )

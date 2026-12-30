@@ -1,23 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { ChartPalette, ChartTailColor, Palette, Radii, Shadows } from '@/constants/theme';
 import type { ExpenseCategoryRow } from '@/db/transactions';
 import { convertToBaseCurrency } from '@/services/fx-math';
 import { formatMoney, round2 } from '@/utils/format';
 
-const PIE_PALETTE = [
-  '#FF6B6B',
-  '#4DABF7',
-  '#FFA94D',
-  '#51CF66',
-  '#9775FA',
-  '#20C997',
-  '#F06595',
-  '#FAB005',
-];
+const PIE_PALETTE = ChartPalette;
 
 export interface ExpensePieSlice {
   key: string;
+  categoryId: string | null;
   name: string;
   icon: string;
   color: string;
@@ -33,7 +26,14 @@ export function buildExpensePieSlices(
 ): { slices: ExpensePieSlice[]; total: number; currency: string } {
   const grouped = new Map<
     string,
-    { key: string; name: string; icon: string; color: string | null; amount: number }
+    {
+      key: string;
+      categoryId: string | null;
+      name: string;
+      icon: string;
+      color: string | null;
+      amount: number;
+    }
   >();
 
   for (const row of rows) {
@@ -49,6 +49,7 @@ export function buildExpensePieSlices(
     } else {
       grouped.set(key, {
         key,
+        categoryId: row.category_id || null,
         name: row.category_name,
         icon: row.category_icon || '📦',
         color: row.category_color,
@@ -69,9 +70,10 @@ export function buildExpensePieSlices(
     const otherAmt = rest.reduce((sum, item) => sum + item.amount, 0);
     top.push({
       key: '__other_tail__',
+      categoryId: null,
       name: `Other (${rest.length})`,
       icon: '📦',
-      color: '#ADB5BD',
+      color: ChartTailColor,
       amount: otherAmt,
     });
   }
@@ -93,6 +95,7 @@ export function buildExpensePieSlices(
     usedColors.add(color.toUpperCase());
     return {
       key: item.key,
+      categoryId: item.categoryId,
       name: item.name,
       icon: item.icon,
       color,
@@ -113,6 +116,7 @@ interface ExpensePieChartCardProps {
   periodShortLabel?: string;
   accountLabel?: string;
   onOpenSettings?: () => void;
+  onSelectCategory?: (categoryId: string) => void;
 }
 
 interface WedgeSpec {
@@ -165,8 +169,10 @@ export function ExpensePieChartCard({
   periodShortLabel,
   accountLabel,
   onOpenSettings,
+  onSelectCategory,
 }: ExpensePieChartCardProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const resolvedPeriodLabel = periodLabel || `Last ${days} Days`;
   const resolvedShortLabel = periodShortLabel || `${days}D`;
 
@@ -220,10 +226,19 @@ export function ExpensePieChartCard({
 
   return (
     <View style={styles.card}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>
-          {resolvedPeriodLabel} Expenses{accountLabel ? ` • ${accountLabel}` : ''}
-        </Text>
+      <View style={[styles.headerRow, collapsed && styles.headerRowCollapsed]}>
+        <TouchableOpacity
+          activeOpacity={0.7}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={collapsed ? 'Expand pie chart' : 'Collapse pie chart'}
+          style={styles.titleToggle}
+          onPress={() => setCollapsed((v) => !v)}>
+          <Text style={styles.collapseChevron}>{collapsed ? '▸' : '▾'}</Text>
+          <Text style={styles.title} numberOfLines={1}>
+            {resolvedPeriodLabel} Expenses{accountLabel ? ` • ${accountLabel}` : ''}
+          </Text>
+        </TouchableOpacity>
         <View style={styles.headerRight}>
           {total > 0 && (
             <Text style={styles.totalPill}>
@@ -232,8 +247,10 @@ export function ExpensePieChartCard({
           )}
           {onOpenSettings ? (
             <TouchableOpacity
+              hitSlop={10}
               style={styles.settingsBtn}
               activeOpacity={0.7}
+              accessibilityRole="button"
               accessibilityLabel="Widget settings"
               onPress={onOpenSettings}>
               <Text style={styles.settingsBtnText}>⚙</Text>
@@ -242,74 +259,93 @@ export function ExpensePieChartCard({
         </View>
       </View>
 
-      {total <= 0 || slices.length === 0 ? (
+      {collapsed ? null : total <= 0 || slices.length === 0 ? (
         <Text style={styles.emptyText}>
           No expenses recorded in {resolvedPeriodLabel.toLowerCase()}.
         </Text>
       ) : (
-        <View style={styles.bodyRow}>
-          {/* Donut Pie */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setSelectedKey(null)}
-            style={styles.chartWrap}>
-            {slices.length === 1 ? (
-              <View style={[styles.fullDisc, { backgroundColor: slices[0].color }]} />
-            ) : (
-              wedges.map((w) => (
-                <PieWedge
-                  key={w.id}
-                  startDeg={w.startDeg}
-                  angleDeg={w.angleDeg}
-                  color={w.color}
-                  dimmed={w.dimmed}
-                />
-              ))
-            )}
-            <View style={styles.innerHole}>
-              {selectedSlice ? (
-                <>
-                  <Text style={styles.holeIcon}>{selectedSlice.icon}</Text>
-                  <Text style={styles.holePct}>{Math.round(selectedSlice.percent)}%</Text>
-                  <Text style={styles.holeAmount} numberOfLines={1}>
-                    {formatMoney(selectedSlice.amount, selectedSlice.amount >= 100 ? 0 : 2)}
-                  </Text>
-                </>
+        <>
+          <View style={styles.bodyRow}>
+            {/* Donut Pie */}
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setSelectedKey(null)}
+              style={styles.chartWrap}>
+              {slices.length === 1 ? (
+                <View style={[styles.fullDisc, { backgroundColor: slices[0].color }]} />
               ) : (
-                <>
-                  <Text style={styles.holeCaption}>{resolvedShortLabel} TOTAL</Text>
-                  <Text style={styles.holeCurrency}>{currency}</Text>
-                  <Text style={styles.holeTotal} numberOfLines={1}>
-                    {formatMoney(total, total >= 1000 ? 0 : 2)}
-                  </Text>
-                </>
+                wedges.map((w) => (
+                  <PieWedge
+                    key={w.id}
+                    startDeg={w.startDeg}
+                    angleDeg={w.angleDeg}
+                    color={w.color}
+                    dimmed={w.dimmed}
+                  />
+                ))
               )}
-            </View>
-          </TouchableOpacity>
+              <View style={styles.innerHole}>
+                {selectedSlice ? (
+                  <>
+                    <Text style={styles.holeIcon}>{selectedSlice.icon}</Text>
+                    <Text style={styles.holePct}>{Math.round(selectedSlice.percent)}%</Text>
+                    <Text style={styles.holeAmount} numberOfLines={1}>
+                      {formatMoney(selectedSlice.amount, selectedSlice.amount >= 100 ? 0 : 2)}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.holeCaption}>{resolvedShortLabel} TOTAL</Text>
+                    <Text style={styles.holeCurrency}>{currency}</Text>
+                    <Text style={styles.holeTotal} numberOfLines={1}>
+                      {formatMoney(total, total >= 1000 ? 0 : 2)}
+                    </Text>
+                  </>
+                )}
+              </View>
+            </TouchableOpacity>
 
-          {/* Interactive Category Legend */}
-          <View style={styles.legendCol}>
-            {slices.map((s) => {
-              const isSelected = selectedKey === s.key;
-              return (
-                <TouchableOpacity
-                  key={s.key}
-                  activeOpacity={0.7}
-                  style={[styles.legendRow, isSelected && styles.legendRowSelected]}
-                  onPress={() => setSelectedKey((prev) => (prev === s.key ? null : s.key))}>
-                  <View style={[styles.colorDot, { backgroundColor: s.color }]} />
-                  <Text style={styles.legendName} numberOfLines={1}>
-                    {s.icon} {s.name}
-                  </Text>
-                  <Text style={styles.legendPct}>{Math.round(s.percent)}%</Text>
-                  <Text style={styles.legendAmt}>
-                    {formatMoney(s.amount, s.amount >= 100 ? 0 : 2)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+            {/* Interactive Category Legend */}
+            <View style={styles.legendCol}>
+              {slices.map((s) => {
+                const isSelected = selectedKey === s.key;
+                return (
+                  <TouchableOpacity
+                    key={s.key}
+                    activeOpacity={0.7}
+                    style={[styles.legendRow, isSelected && styles.legendRowSelected]}
+                    onPress={() => {
+                      if (isSelected && s.categoryId && onSelectCategory) {
+                        onSelectCategory(s.categoryId);
+                        return;
+                      }
+                      setSelectedKey((prev) => (prev === s.key ? null : s.key));
+                    }}>
+                    <View style={[styles.colorDot, { backgroundColor: s.color }]} />
+                    <Text style={styles.legendName} numberOfLines={1}>
+                      {s.icon} {s.name}
+                    </Text>
+                    <Text style={styles.legendPct}>{Math.round(s.percent)}%</Text>
+                    <Text style={styles.legendAmt}>
+                      {formatMoney(s.amount, s.amount >= 100 ? 0 : 2)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-        </View>
+
+          {selectedSlice?.categoryId && onSelectCategory ? (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={styles.drilldownBtn}
+              onPress={() => onSelectCategory(selectedSlice.categoryId!)}>
+              <Text style={styles.drilldownBtnText}>
+                View {selectedSlice.icon} {selectedSlice.name} transactions ›
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </>
       )}
     </View>
   );
@@ -317,15 +353,12 @@ export function ExpensePieChartCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radii.card,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E9ECEF',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
+    borderColor: Palette.borderSubtle,
+    ...Shadows.widget,
   },
   headerRow: {
     flexDirection: 'row',
@@ -334,16 +367,30 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     gap: 8,
   },
+  headerRowCollapsed: {
+    marginBottom: 0,
+  },
+  titleToggle: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  collapseChevron: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Palette.textMuted,
+  },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   settingsBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    backgroundColor: '#F1F3F5',
+    width: 34,
+    height: 34,
+    borderRadius: Radii.md,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -499,5 +546,18 @@ const styles = StyleSheet.create({
     color: '#495057',
     minWidth: 42,
     textAlign: 'right',
+  },
+  drilldownBtn: {
+    marginTop: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: Radii.md,
+    backgroundColor: Palette.primarySoft,
+    alignItems: 'center',
+  },
+  drilldownBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Palette.primary,
   },
 });

@@ -1,6 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Fonts, Palette } from '@/constants/theme';
+
 interface DetailRowProps {
   label: string;
   value: string;
@@ -57,7 +59,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F3F5',
+    borderBottomColor: Palette.surfaceSubtle,
     gap: 12,
   },
   lastRow: {
@@ -69,7 +71,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#6C757D',
+    color: Palette.textMuted,
   },
   valueWrap: {
     flexDirection: 'row',
@@ -81,30 +83,30 @@ const styles = StyleSheet.create({
   editableValue: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#212529',
+    color: Palette.text,
     textAlign: 'right',
     flexShrink: 1,
   },
   placeholderValue: {
     fontSize: 14,
-    color: '#ADB5BD',
+    color: Palette.textPlaceholder,
     textAlign: 'right',
     flexShrink: 1,
   },
   linkValue: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#007AFF',
+    color: Palette.primary,
     textAlign: 'right',
     flexShrink: 1,
   },
   monoValue: {
     fontSize: 13,
-    color: '#495057',
-    fontFamily: 'monospace',
+    color: Palette.textSecondary,
+    fontFamily: Fonts.mono,
   },
   chevron: {
     fontSize: 18,
-    color: '#ADB5BD',
+    color: Palette.textPlaceholder,
   },
 });

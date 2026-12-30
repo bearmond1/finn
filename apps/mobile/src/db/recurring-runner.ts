@@ -233,6 +233,13 @@ export function approveRecurringOccurrence(id: string): Transaction {
   return txn;
 }
 
+export interface RecurringScheduleSnapshot {
+  id: string;
+  next_due_date: string;
+  next_override_date: string | null;
+  active: boolean;
+}
+
 export function skipRecurringOccurrence(id: string): RecurringTransaction | null {
   const rule = getRecurringTransactionById(id);
   if (!rule) {
@@ -240,6 +247,22 @@ export function skipRecurringOccurrence(id: string): RecurringTransaction | null
   }
   advanceRuleAfterOccurrence(rule);
   return getRecurringTransactionById(id);
+}
+
+export function restoreRecurringScheduleSnapshot(snap: RecurringScheduleSnapshot): void {
+  const db = getDatabase();
+  db.runSync(
+    `UPDATE recurring_transactions
+     SET next_due_date = ?, next_override_date = ?, active = ?, updated_at = ?
+     WHERE id = ?;`,
+    [
+      snap.next_due_date,
+      snap.next_override_date,
+      snap.active ? 1 : 0,
+      new Date().toISOString(),
+      snap.id,
+    ]
+  );
 }
 
 export function shiftNextAndKeepSchedule(id: string, newDateStr: string): RecurringTransaction {

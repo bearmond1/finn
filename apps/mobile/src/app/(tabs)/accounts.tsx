@@ -13,11 +13,13 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { AccountFormModal } from '@/components/accounts/account-form-modal';
 import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
+import { Palette, Radii, Shadows } from '@/constants/theme';
 import { listAccounts, listSmsBindings } from '@/db/repo';
 import type { Account, AccountSmsBinding } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { useLocationSnapshot } from '@/services/location';
 import { formatMoney } from '@/utils/format';
+import { subscribeDataChanged } from '@/utils/toast';
 
 export default function AccountsScreen() {
   const loc = useLocationSnapshot();
@@ -44,6 +46,7 @@ export default function AccountsScreen() {
   useFocusEffect(
     useCallback(() => {
       loadAccounts();
+      return subscribeDataChanged(loadAccounts);
     }, [loadAccounts])
   );
 
@@ -127,6 +130,21 @@ export default function AccountsScreen() {
               </Pressable>
             );
           }}
+          ListEmptyComponent={
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyIcon}>🏦</Text>
+              <Text style={styles.emptyTitle}>No accounts yet</Text>
+              <Text style={styles.emptySub}>
+                Create a checking, card, or cash account to start tracking balances and
+                transactions.
+              </Text>
+              <Pressable
+                style={({ pressed }) => [styles.emptyCtaBtn, pressed && styles.pressed]}
+                onPress={() => setCreateVisible(true)}>
+                <Text style={styles.emptyCtaText}>+ Create First Account</Text>
+              </Pressable>
+            </View>
+          }
         />
 
         <AccountFormModal
@@ -289,6 +307,45 @@ const styles = StyleSheet.create({
   },
   chevron: {
     fontSize: 20,
-    color: '#ADB5BD',
+    color: Palette.textPlaceholder,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    backgroundColor: Palette.surface,
+    borderRadius: Radii.cardLg,
+    borderWidth: 1,
+    borderColor: Palette.borderSubtle,
+    paddingVertical: 40,
+    paddingHorizontal: 24,
+    marginTop: 12,
+    ...Shadows.card,
+  },
+  emptyIcon: {
+    fontSize: 40,
+    marginBottom: 10,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: 6,
+  },
+  emptySub: {
+    fontSize: 13,
+    color: Palette.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  emptyCtaBtn: {
+    backgroundColor: Palette.primary,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: Radii.chip,
+  },
+  emptyCtaText: {
+    color: Palette.textInverse,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

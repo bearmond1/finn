@@ -92,7 +92,7 @@ async def list_transactions(
             SELECT id, type, amount, currency, exchange_rate, converted_amount,
                    account_id, to_account_id, category_id,
                    date, time, timezone, timestamp_unix, payee, note,
-                   tags, attachments, location_name, latitude, longitude,
+                   tags, attachments, location_name, latitude, longitude, recurring_id,
                    created_at, updated_at, is_deleted
             FROM transactions
             {where}
@@ -150,20 +150,20 @@ async def create_transaction(
                 id, user_id, type, amount, currency, exchange_rate, converted_amount,
                 account_id, to_account_id, category_id,
                 date, time, timezone, timestamp_unix, payee, note,
-                tags, attachments, location_name, latitude, longitude,
+                tags, attachments, location_name, latitude, longitude, recurring_id,
                 created_at, updated_at, is_deleted
             )
             VALUES (
                 $1, $2, $3, $4, $5, $6, $7,
                 $8, $9, $10,
                 $11, $12, $13, $14, $15, $16,
-                $17::jsonb, $18::jsonb, $19, $20, $21,
+                $17::jsonb, $18::jsonb, $19, $20, $21, $22,
                 CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, FALSE
             )
             RETURNING id, type, amount, currency, exchange_rate, converted_amount,
                       account_id, to_account_id, category_id,
                       date, time, timezone, timestamp_unix, payee, note,
-                      tags, attachments, location_name, latitude, longitude,
+                      tags, attachments, location_name, latitude, longitude, recurring_id,
                       created_at, updated_at, is_deleted
             """,
             txn_id,
@@ -187,6 +187,7 @@ async def create_transaction(
             req.location_name,
             req.latitude,
             req.longitude,
+            req.recurring_id,
         )
         return _map_row(row)
 
@@ -203,7 +204,7 @@ async def get_transaction(
             SELECT id, type, amount, currency, exchange_rate, converted_amount,
                    account_id, to_account_id, category_id,
                    date, time, timezone, timestamp_unix, payee, note,
-                   tags, attachments, location_name, latitude, longitude,
+                   tags, attachments, location_name, latitude, longitude, recurring_id,
                    created_at, updated_at, is_deleted
             FROM transactions
             WHERE user_id = $1 AND id = $2
@@ -324,6 +325,10 @@ async def update_transaction(
     if req.longitude is not None:
         updates.append(f"longitude = ${idx}")
         params.append(req.longitude)
+        idx += 1
+    if req.recurring_id is not None:
+        updates.append(f"recurring_id = ${idx}")
+        params.append(req.recurring_id)
         idx += 1
     if req.is_deleted is not None:
         updates.append(f"is_deleted = ${idx}")

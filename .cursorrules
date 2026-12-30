@@ -2,11 +2,11 @@
 Refer to AGENTS.md for full architectural invariants, coding conventions, and verification commands.
 
 Key Rules:
-1. No SQLAlchemy or Alembic. Local DB uses DuckDB raw SQL (CLI) / expo-sqlite raw SQL (mobile); Server uses asyncpg raw SQL.
-2. Transactions must match account currency. Cross-currency on a single account is disabled.
-3. Local DB is the single source of truth for sync.
+1. No SQLAlchemy or Alembic. Local mobile DB uses expo-sqlite raw SQL; Server uses asyncpg raw SQL.
+2. Expense/income transactions support cross-currency (`amount`, `exchange_rate`, `converted_amount` in account currency); transfers remain strictly same-currency.
+3. Local mobile DB is the single source of truth for sync.
 4. Run `pytest`, `ruff check .`, and `scripts/check.ps1` before concluding any edit.
 5. Every mobile app rebuild must build an Android `.apk` and attach it to GitHub Releases (`.github/workflows/android-apk-release.yml` or `scripts/build-release-apk.ps1`). Never commit `.apk` files to Git.
 6. Every mobile screen and modal (existing and future) must adjust cleanly for the on-screen keyboard (`KeyboardSheetModal` / `KeyboardAvoidingView` + `keyboardShouldPersistTaps="handled"`). Opening the keyboard must never dismiss an input modal.
-7. Keep technical docs (`apps/mobile/ARCHITECTURE.md`, `requirements.md`, `AGENTS.md`, and module `README.md` files) updated in the same commit whenever architecture, business rules, thresholds, APIs, or schemas change. Read `apps/mobile/ARCHITECTURE.md` before modifying mobile business logic, schema, predictions, SMS sync, or recurring code.
+7. Keep technical docs (`apps/mobile/ARCHITECTURE.md`, `apps/mobile/UI_UX.md`, `requirements.md`, `AGENTS.md`, and module `README.md` files) updated in the same commit whenever architecture, business rules, thresholds, APIs, or schemas change. Read `apps/mobile/ARCHITECTURE.md` before modifying mobile business logic, schema, predictions, SMS sync, or recurring code.
 8. Use the `caveman` skill whenever possible for chat responses (keep persisted code, comments, commits, and docs in clean plain English).

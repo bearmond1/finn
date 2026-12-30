@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Palette, Radii, Shadows } from '@/constants/theme';
 import type { Transaction } from '@/db/types';
 import { isCrossCurrency } from '@/services/fx-math';
 import { formatMoney } from '@/utils/format';
@@ -80,24 +81,20 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Palette.surface,
     padding: 14,
-    borderRadius: 16,
+    borderRadius: Radii.card,
     marginBottom: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
+    ...Shadows.card,
   },
   compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F8F9FA',
+    backgroundColor: Palette.canvas,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: Radii.input,
     marginBottom: 6,
   },
   pressed: {
@@ -106,8 +103,8 @@ const styles = StyleSheet.create({
   iconWrap: {
     width: 44,
     height: 44,
-    borderRadius: 14,
-    backgroundColor: '#F8F9FA',
+    borderRadius: Radii.chip,
+    backgroundColor: Palette.canvas,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -122,16 +119,16 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#212529',
+    color: Palette.text,
   },
   compactTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#212529',
+    color: Palette.text,
   },
   subtitle: {
     fontSize: 12,
-    color: '#868E96',
+    color: Palette.textSubtle,
     marginTop: 2,
   },
   amountCol: {
@@ -148,7 +145,7 @@ const styles = StyleSheet.create({
   convertedSub: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#6C757D',
+    color: Palette.textMuted,
     marginTop: 2,
   },
 });

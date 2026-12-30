@@ -12,6 +12,7 @@ import { Account } from '@/db/types';
 import { formatMoney, isPrefilledZero } from '@/utils/format';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
+import { SheetHeader } from './ui/sheet-header';
 
 interface AccountPickerModalProps {
   visible: boolean;
@@ -34,11 +35,12 @@ export function AccountPickerModal({
 }: AccountPickerModalProps) {
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.82}>
-      <View style={styles.header}>
-        <Text style={styles.title}>{title}</Text>
-        <View style={styles.headerRight}>
-          {selectedAccountId && onOpenAccount ? (
+      <SheetHeader
+        title={title}
+        rightAction={
+          selectedAccountId && onOpenAccount ? (
             <TouchableOpacity
+              hitSlop={8}
               style={styles.openAccBtn}
               onPress={() => {
                 onClose();
@@ -46,12 +48,10 @@ export function AccountPickerModal({
               }}>
               <Text style={styles.openAccBtnText}>View Account ›</Text>
             </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-            <Text style={styles.closeBtnText}>Done</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+          ) : undefined
+        }
+        onClose={onClose}
+      />
 
       <MagneticModalScrollView>
         {accounts.length === 0 ? (
@@ -132,14 +132,17 @@ export function FieldEditModal({
 
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.78}>
-      <View style={styles.header}>
-        <Text style={styles.title}>{title}</Text>
-        {allowClear && value.length > 0 && (
-          <TouchableOpacity onPress={() => setValue('')} style={styles.closeBtn}>
-            <Text style={styles.clearText}>Clear</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+      <SheetHeader
+        title={title}
+        rightAction={
+          allowClear && value.length > 0 ? (
+            <TouchableOpacity hitSlop={8} onPress={() => setValue('')} style={styles.closeBtn}>
+              <Text style={styles.clearText}>Clear</Text>
+            </TouchableOpacity>
+          ) : undefined
+        }
+        onClose={onClose}
+      />
 
       <MagneticModalScrollView>
         <View style={[styles.inputWrap, multiline && styles.inputWrapMultiline]}>

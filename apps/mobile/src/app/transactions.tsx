@@ -38,6 +38,7 @@ import type { Account, Category, Transaction, TransactionType } from '@/db/types
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { convertToBaseCurrency, getCachedOrFallbackRates } from '@/services/exchange-rates';
 import { formatMoney, round2 } from '@/utils/format';
+import { subscribeDataChanged } from '@/utils/toast';
 
 const PAGE_SIZE = 40;
 
@@ -142,6 +143,10 @@ export default function TransactionsExplorerScreen() {
     useCallback(() => {
       loadMetadata();
       reloadList();
+      return subscribeDataChanged(() => {
+        loadMetadata();
+        reloadList();
+      });
     }, [loadMetadata, reloadList])
   );
 
@@ -280,7 +285,12 @@ export default function TransactionsExplorerScreen() {
                 returnKeyType="search"
               />
               {search.length > 0 ? (
-                <Pressable style={styles.clearSearchBtn} onPress={() => setSearch('')}>
+                <Pressable
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  style={styles.clearSearchBtn}
+                  onPress={() => setSearch('')}>
                   <Text style={styles.clearSearchText}>✕</Text>
                 </Pressable>
               ) : null}

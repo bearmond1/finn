@@ -28,5 +28,15 @@ def test_openapi_schema():
     assert "/api/v1/categories" in paths
     assert "/api/v1/transactions" in paths
     assert "/api/v1/export/json" in paths
+    assert "/api/v1/export/parquet" in paths
+    assert "/api/v1/export/csv" not in paths
     assert "/api/v1/sync/push" in paths
     assert "/api/v1/sync/pull" in paths
+
+    schemas = data["components"]["schemas"]
+    assert "recurring_transactions" in schemas["SyncPushRequest"]["properties"]
+    assert "prediction_corrections" in schemas["SyncPushRequest"]["properties"]
+    assert "recurring_transactions" in schemas["SyncPullResponse"]["properties"]
+    assert "prediction_corrections" in schemas["SyncPullResponse"]["properties"]
+    assert "recurring_id" in schemas["TransactionResponse"]["properties"]
+    assert "kind" in schemas["CategoryResponse"]["properties"]

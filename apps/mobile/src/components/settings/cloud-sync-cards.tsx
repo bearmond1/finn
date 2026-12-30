@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { ComponentRef, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,7 @@ import {
   type SyncResult,
 } from '@/services/sync';
 import { getErrorMessage } from '@/utils/errors';
+import { notifyDataChanged, showToast } from '@/utils/toast';
 
 interface CloudSyncCardsProps {
   meta: SyncMeta | null;
@@ -64,6 +65,8 @@ export function CloudSyncCards({
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -77,7 +80,11 @@ export function CloudSyncCards({
     }
     saveSyncMeta({ server_url: check.url });
     onMetaChanged();
-    Alert.alert('Saved', check.warning ? `Server URL updated.\n\n${check.warning}` : 'Server URL updated.');
+    if (check.warning) {
+      Alert.alert('Saved', `Server URL updated.\n\n${check.warning}`);
+    } else {
+      showToast({ message: 'Server URL saved', tone: 'success' });
+    }
   };
 
   const handleAuth = async () => {
@@ -92,13 +99,14 @@ export function CloudSyncCards({
     try {
       if (authMode === 'login') {
         await loginUser(email.trim(), password.trim());
-        Alert.alert('Success', 'Logged in successfully.');
+        showToast({ message: 'Signed in successfully', tone: 'success' });
       } else {
         await registerUser(email.trim(), password.trim());
-        Alert.alert('Success', 'Account created and logged in.');
+        showToast({ message: 'Account created and signed in', tone: 'success' });
       }
       setEmail('');
       setPassword('');
+      setShowPassword(false);
       onMetaChanged();
     } catch (e: unknown) {
       Alert.alert('Auth Failed', getErrorMessage(e, 'Authentication error'));
@@ -112,6 +120,7 @@ export function CloudSyncCards({
     onMetaChanged();
     setSyncResult(null);
     setSyncError(null);
+    showToast({ message: 'Signed out' });
   };
 
   const handleSync = async (force = false) => {
@@ -123,10 +132,11 @@ export function CloudSyncCards({
       const res = await runSync(force);
       setSyncResult(res);
       onMetaChanged();
-      Alert.alert(
-        'Sync Complete',
-        `Pushed: ${res.pushed.transactions} txns, Pulled: ${res.pulled.transactions} txns`
-      );
+      notifyDataChanged();
+      showToast({
+        message: `Synced: ↑${res.pushed.transactions} ↓${res.pulled.transactions} txns`,
+        tone: 'success',
+      });
     } catch (e: unknown) {
       const msg = getErrorMessage(e, 'Sync error');
       setSyncError(msg);
@@ -160,11 +170,13 @@ export function CloudSyncCards({
             <Text style={styles.resultTitle}>Last Sync Results:</Text>
             <Text style={styles.resultText}>
               • Pushed: {syncResult.pushed.accounts} accounts, {syncResult.pushed.categories} cats,{' '}
-              {syncResult.pushed.transactions} txns
+              {syncResult.pushed.transactions} txns, {syncResult.pushed.recurring_transactions}{' '}
+              recurring, {syncResult.pushed.prediction_corrections} telemetry
             </Text>
             <Text style={styles.resultText}>
               • Pulled: {syncResult.pulled.accounts} accounts, {syncResult.pulled.categories} cats,{' '}
-              {syncResult.pulled.transactions} txns
+              {syncResult.pulled.transactions} txns, {syncResult.pulled.recurring_transactions}{' '}
+              recurring, {syncResult.pulled.prediction_corrections} telemetry
             </Text>
           </View>
         ) : null}
@@ -243,17 +255,39 @@ export function CloudSyncCards({
               onChangeText={setEmail}
               keyboardType="email-address"
               autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              textContentType="emailAddress"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordInputRef.current?.focus()}
             />
 
             <Text style={styles.fieldLabel}>Password</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="••••••••"
-              placeholderTextColor="#ADB5BD"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
+            <View style={styles.passwordWrap}>
+              <TextInput
+                ref={passwordInputRef}
+                style={[styles.input, styles.passwordInput]}
+                placeholder="••••••••"
+                placeholderTextColor="#ADB5BD"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                textContentType="password"
+                returnKeyType="go"
+                onSubmitEditing={handleAuth}
+              />
+              <Pressable
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                style={styles.passwordToggle}
+                onPress={() => setShowPassword((v) => !v)}>
+                <Text style={styles.passwordToggleText}>{showPassword ? 'Hide' : 'Show'}</Text>
+              </Pressable>
+            </View>
 
             <Pressable
               style={[styles.authSubmitBtn, syncing && styles.btnDisabled]}
@@ -448,6 +482,24 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: '#212529',
+  },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 58,
+  },
+  passwordToggle: {
+    position: 'absolute',
+    right: 10,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  passwordToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
   },
   authSubmitBtn: {
     marginTop: 14,

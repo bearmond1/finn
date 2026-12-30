@@ -15,13 +15,17 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
+import { AccountFormModal } from '@/components/accounts/account-form-modal';
 import { AmountPillsRow } from '@/components/add/amount-pills-row';
 import { LiveTimestampBadge } from '@/components/add/live-timestamp-badge';
+import { PayeePillsRow } from '@/components/add/payee-pills-row';
 import { SwipeAmountCard } from '@/components/add/swipe-amount-card';
 import { CategoryTreeModal } from '@/components/category-tree-modal';
 import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { DateTimePickerModal } from '@/components/date-time-picker-modal';
+import { FieldEditModal } from '@/components/transaction-edit-modals';
 import { TypeSwitcher } from '@/components/ui/type-switcher';
+import { Alert } from 'react-native';
 import { MIN_LOCATION_GUESS_MATCHES } from '@/db/predictions-math';
 import { useAddTransactionDraft } from '@/hooks/use-add-transaction-draft';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
@@ -38,6 +42,7 @@ import {
   getSystemTimezoneString,
 } from '@/utils/datetime';
 import { formatMoney } from '@/utils/format';
+import { triggerThresholdHaptic } from '@/utils/haptics';
 
 const SWIPE_SAVE_THRESHOLD = -80;
 
@@ -50,8 +55,12 @@ export default function AddTransactionScreen() {
   const [treeModalVisible, setTreeModalVisible] = useState(false);
   const [dateTimeModalVisible, setDateTimeModalVisible] = useState(false);
   const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+  const [createAccountVisible, setCreateAccountVisible] = useState(false);
+  const [fxEditMode, setFxEditMode] = useState<'rate' | 'converted' | null>(null);
+  const [payeeFocused, setPayeeFocused] = useState(false);
   const [swipeX] = useState(() => new Animated.Value(0));
   const [swipeReady, setSwipeReady] = useState(false);
+  const swipeReadyRef = useRef(false);
 
   const focusAmountInput = useCallback(() => {
     amountInputRef.current?.focus();
@@ -86,7 +95,14 @@ export default function AddTransactionScreen() {
         if (gs.dx < 0) {
           const clamped = Math.max(gs.dx, -140);
           swipeX.setValue(clamped);
-          setSwipeReady(clamped <= SWIPE_SAVE_THRESHOLD);
+          const ready = clamped <= SWIPE_SAVE_THRESHOLD;
+          if (ready !== swipeReadyRef.current) {
+            swipeReadyRef.current = ready;
+            setSwipeReady(ready);
+            if (ready) {
+              triggerThresholdHaptic();
+            }
+          }
         }
       },
       onPanResponderRelease: (_evt, gs) => {
@@ -98,6 +114,7 @@ export default function AddTransactionScreen() {
           toValue: 0,
           useNativeDriver: true,
         }).start();
+        swipeReadyRef.current = false;
         setSwipeReady(false);
 
         if (shouldSave) {
@@ -109,6 +126,7 @@ export default function AddTransactionScreen() {
           toValue: 0,
           useNativeDriver: true,
         }).start();
+        swipeReadyRef.current = false;
         setSwipeReady(false);
       },
     })
@@ -216,10 +234,12 @@ export default function AddTransactionScreen() {
               </Text>
             </Pressable>
             <Pressable
+              hitSlop={8}
               style={styles.gpsRefreshBtn}
               onPress={() => {
                 refreshLocationAndGuess();
               }}
+              accessibilityRole="button"
               accessibilityLabel="Refresh GPS">
               <Text style={styles.gpsRefreshText}>↻</Text>
             </Pressable>
@@ -235,12 +255,23 @@ export default function AddTransactionScreen() {
                 : () => setCurrencyModalVisible(true)
             }
             isForeignCurrency={draft.isForeignCurrency}
-            conversionPreview={
-              draft.isForeignCurrency && draft.selectedAccount
-                ? draft.convertedAmount !== null
-                  ? `≈ ${draft.selectedAccount.currency} ${formatMoney(draft.convertedAmount)} • 1 ${draft.effectiveCurrency} = ${formatExchangeRate(draft.exchangeRate)} ${draft.selectedAccount.currency}`
-                  : `1 ${draft.effectiveCurrency} = ${formatExchangeRate(draft.exchangeRate)} ${draft.selectedAccount.currency}`
+            convertedPreviewLabel={
+              draft.isForeignCurrency && draft.selectedAccount && draft.convertedAmount !== null
+                ? `≈ ${draft.selectedAccount.currency} ${formatMoney(draft.convertedAmount)}`
                 : null
+            }
+            ratePreviewLabel={
+              draft.isForeignCurrency && draft.selectedAccount
+                ? `1 ${draft.effectiveCurrency} = ${formatExchangeRate(draft.exchangeRate)} ${draft.selectedAccount.currency}`
+                : null
+            }
+            onPressEditConverted={
+              draft.isForeignCurrency && draft.convertedAmount !== null
+                ? () => setFxEditMode('converted')
+                : undefined
+            }
+            onPressEditRate={
+              draft.isForeignCurrency ? () => setFxEditMode('rate') : undefined
             }
             amountStr={draft.amountStr}
             onChangeAmount={draft.setAmountStr}
@@ -261,27 +292,41 @@ export default function AddTransactionScreen() {
             <Text style={styles.sectionLabel}>
               {draft.type === 'transfer' ? 'From Account' : 'Account'}
             </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipRow}>
-              {draft.accounts.map((acc) => (
-                <TouchableOpacity
-                  key={acc.id}
-                  style={[styles.chip, draft.selectedAccount?.id === acc.id && styles.chipActive]}
-                  onPress={() => draft.handleSelectAccount(acc)}>
-                  <Text style={styles.chipIcon}>{acc.icon || '💳'}</Text>
-                  <Text
-                    style={[
-                      styles.chipText,
-                      draft.selectedAccount?.id === acc.id && styles.chipTextActive,
-                    ]}>
-                    {acc.name} ({acc.currency})
+            {draft.accounts.length === 0 ? (
+              <Pressable
+                style={styles.createFirstAccBtn}
+                onPress={() => setCreateAccountVisible(true)}>
+                <Text style={styles.createFirstAccIcon}>🏦</Text>
+                <View style={styles.createFirstAccBody}>
+                  <Text style={styles.createFirstAccTitle}>+ Create First Account</Text>
+                  <Text style={styles.createFirstAccSub}>
+                    Add a checking, card, or cash account to record transactions
                   </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+                </View>
+              </Pressable>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipRow}>
+                {draft.accounts.map((acc) => (
+                  <TouchableOpacity
+                    key={acc.id}
+                    style={[styles.chip, draft.selectedAccount?.id === acc.id && styles.chipActive]}
+                    onPress={() => draft.handleSelectAccount(acc)}>
+                    <Text style={styles.chipIcon}>{acc.icon || '💳'}</Text>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        draft.selectedAccount?.id === acc.id && styles.chipTextActive,
+                      ]}>
+                      {acc.name} ({acc.currency})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
           </View>
 
           {draft.type === 'transfer' ? (
@@ -371,20 +416,30 @@ export default function AddTransactionScreen() {
             </View>
           )}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Payee / Merchant</Text>
-            <TextInput
-              style={styles.textInput}
-              placeholder={
-                draft.type === 'income'
-                  ? 'e.g. Employer, Client, Dividend'
-                  : 'e.g. Starbucks, Uber, Apple'
-              }
-              placeholderTextColor="#ADB5BD"
-              value={draft.payee}
-              onChangeText={draft.setPayee}
-            />
-          </View>
+          {draft.type !== 'transfer' ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>Payee / Merchant</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder={
+                  draft.type === 'income'
+                    ? 'e.g. Employer, Client, Dividend'
+                    : 'e.g. Starbucks, Uber, Apple'
+                }
+                placeholderTextColor="#ADB5BD"
+                value={draft.payee}
+                onChangeText={draft.setPayee}
+                onFocus={() => setPayeeFocused(true)}
+                onBlur={() => setPayeeFocused(false)}
+              />
+              {payeeFocused || draft.payee.trim().length > 0 ? (
+                <PayeePillsRow
+                  suggestions={draft.payeeSuggestions}
+                  onPick={draft.handlePickPayeeSuggestion}
+                />
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Note</Text>
@@ -434,6 +489,51 @@ export default function AddTransactionScreen() {
         title="Transaction Currency"
         onSelect={draft.handleSelectCurrency}
         onClose={() => setCurrencyModalVisible(false)}
+      />
+
+      <AccountFormModal
+        visible={createAccountVisible}
+        existingCurrencies={draft.accounts.map((a) => a.currency)}
+        isoCountryCode={loc.isoCountryCode}
+        onSaved={draft.syncScreenDataOnFocus}
+        onClose={() => setCreateAccountVisible(false)}
+      />
+
+      <FieldEditModal
+        visible={fxEditMode !== null}
+        title={
+          fxEditMode === 'converted'
+            ? `Converted Amount (${draft.selectedAccount?.currency || ''})`
+            : `Conversion Rate (1 ${draft.effectiveCurrency} → ${draft.selectedAccount?.currency || ''})`
+        }
+        initialValue={
+          fxEditMode === 'converted'
+            ? draft.convertedAmount !== null
+              ? String(draft.convertedAmount)
+              : ''
+            : formatExchangeRate(draft.exchangeRate)
+        }
+        prefix={
+          fxEditMode === 'converted'
+            ? draft.selectedAccount?.currency || ''
+            : `1 ${draft.effectiveCurrency} =`
+        }
+        keyboardType="decimal-pad"
+        placeholder={fxEditMode === 'converted' ? '0.00' : 'e.g. 2.72'}
+        onSave={(raw) => {
+          const parsed = parseFloat(raw.replace(',', '.'));
+          if (!Number.isFinite(parsed) || parsed <= 0) {
+            Alert.alert('Invalid Value', 'Enter a positive numeric value.');
+            return;
+          }
+          if (fxEditMode === 'converted') {
+            draft.handleOverrideConvertedAmount(parsed);
+          } else {
+            draft.handleOverrideExchangeRate(parsed);
+          }
+          setFxEditMode(null);
+        }}
+        onClose={() => setFxEditMode(null)}
       />
     </SafeAreaView>
   );
@@ -506,14 +606,41 @@ const styles = StyleSheet.create({
     color: '#2E7D32',
   },
   gpsRefreshBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E9ECEF',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  createFirstAccBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#E7F1FF',
+    borderWidth: 1,
+    borderColor: '#007AFF',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  createFirstAccIcon: {
+    fontSize: 22,
+  },
+  createFirstAccBody: {
+    flex: 1,
+  },
+  createFirstAccTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
+  createFirstAccSub: {
+    fontSize: 12,
+    color: '#495057',
+    marginTop: 2,
   },
   gpsRefreshText: {
     fontSize: 16,

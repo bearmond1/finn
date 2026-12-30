@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 
+import { InteractionTokens, Palette, Radii, Shadows } from '@/constants/theme';
 import { isPrefilledZero } from '@/utils/format';
 
 interface SwipeAmountCardProps {
@@ -15,6 +16,10 @@ interface SwipeAmountCardProps {
   onPressCurrency?: () => void;
   isForeignCurrency?: boolean;
   conversionPreview?: string | null;
+  convertedPreviewLabel?: string | null;
+  ratePreviewLabel?: string | null;
+  onPressEditConverted?: () => void;
+  onPressEditRate?: () => void;
   amountStr: string;
   onChangeAmount: (next: string) => void;
   hasValidAmount: boolean;
@@ -28,6 +33,10 @@ export function SwipeAmountCard({
   onPressCurrency,
   isForeignCurrency = false,
   conversionPreview,
+  convertedPreviewLabel,
+  ratePreviewLabel,
+  onPressEditConverted,
+  onPressEditRate,
   amountStr,
   onChangeAmount,
   hasValidAmount,
@@ -52,6 +61,7 @@ export function SwipeAmountCard({
           <View style={styles.inputRow}>
             {onPressCurrency ? (
               <Pressable
+                hitSlop={6}
                 style={[styles.currencyBtn, isForeignCurrency && styles.currencyBtnForeign]}
                 accessibilityRole="button"
                 accessibilityLabel={`Transaction currency ${currencyLabel}. Tap to change.`}
@@ -80,7 +90,7 @@ export function SwipeAmountCard({
               keyboardType="decimal-pad"
               showSoftInputOnFocus
               placeholder="0.00"
-              placeholderTextColor="#CED4DA"
+              placeholderTextColor={Palette.textDisabled}
               value={amountStr}
               onChangeText={onChangeAmount}
               onFocus={() => {
@@ -91,9 +101,38 @@ export function SwipeAmountCard({
               autoFocus
             />
           </View>
-          {conversionPreview ? (
+
+          {isForeignCurrency && (convertedPreviewLabel || ratePreviewLabel) ? (
+            <View style={styles.fxRow}>
+              {convertedPreviewLabel && onPressEditConverted ? (
+                <Pressable
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit converted amount"
+                  style={({ pressed }) => [styles.fxPill, pressed && styles.pressed]}
+                  onPress={onPressEditConverted}>
+                  <Text style={styles.fxPillText}>{convertedPreviewLabel} ✎</Text>
+                </Pressable>
+              ) : null}
+              {ratePreviewLabel ? (
+                <Pressable
+                  hitSlop={6}
+                  disabled={!onPressEditRate}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit conversion rate"
+                  style={({ pressed }) => [styles.fxPill, pressed && styles.pressed]}
+                  onPress={onPressEditRate}>
+                  <Text style={styles.fxPillText}>
+                    {ratePreviewLabel}
+                    {onPressEditRate ? ' ✎' : ''}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : conversionPreview ? (
             <Text style={styles.conversionPreview}>{conversionPreview}</Text>
           ) : null}
+
           {hasValidAmount ? (
             <Text style={styles.swipeHint}>← Swipe left to save record</Text>
           ) : null}
@@ -110,32 +149,28 @@ const styles = StyleSheet.create({
   },
   swipeBackdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#007AFF',
-    borderRadius: 18,
+    backgroundColor: Palette.primary,
+    borderRadius: Radii.cardLg,
     alignItems: 'flex-end',
     justifyContent: 'center',
     paddingRight: 20,
   },
   swipeBackdropReady: {
-    backgroundColor: '#2E7D32',
+    backgroundColor: Palette.income,
   },
   swipeBackdropText: {
-    color: '#FFFFFF',
+    color: Palette.textInverse,
     fontWeight: '700',
     fontSize: 14,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    backgroundColor: Palette.surface,
+    borderRadius: Radii.cardLg,
     paddingHorizontal: 18,
     paddingVertical: 16,
     borderWidth: 1,
-    borderColor: '#E9ECEF',
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
+    borderColor: Palette.borderSubtle,
+    ...Shadows.card,
   },
   inputRow: {
     flexDirection: 'row',
@@ -145,53 +180,74 @@ const styles = StyleSheet.create({
   currencySymbol: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#6C757D',
+    color: Palette.textMuted,
   },
   currencyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F1F3F5',
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderRadius: 12,
+    borderColor: Palette.border,
+    borderRadius: Radii.input,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   currencyBtnForeign: {
-    backgroundColor: '#E7F1FF',
-    borderColor: '#007AFF',
+    backgroundColor: Palette.primarySoft,
+    borderColor: Palette.primary,
   },
   currencyBtnText: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#495057',
+    color: Palette.textSecondary,
   },
   currencyBtnTextForeign: {
-    color: '#007AFF',
+    color: Palette.primary,
   },
   currencyChevron: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#6C757D',
+    color: Palette.textMuted,
+  },
+  fxRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  fxPill: {
+    backgroundColor: Palette.primarySoft,
+    borderRadius: Radii.sm,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+  },
+  fxPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Palette.primary,
+  },
+  pressed: {
+    opacity: InteractionTokens.pressedOpacity,
   },
   conversionPreview: {
     marginTop: 8,
     fontSize: 12,
     fontWeight: '600',
-    color: '#007AFF',
+    color: Palette.primary,
   },
   amountInput: {
     flex: 1,
     fontSize: 34,
     fontWeight: '800',
-    color: '#212529',
+    color: Palette.text,
     padding: 0,
   },
   swipeHint: {
     marginTop: 6,
     fontSize: 11,
-    color: '#868E96',
+    color: Palette.textSubtle,
     textAlign: 'right',
     fontWeight: '600',
   },

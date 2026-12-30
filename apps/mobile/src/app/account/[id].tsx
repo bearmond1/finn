@@ -9,6 +9,7 @@ import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import { TransactionRow } from '@/components/transaction-row';
 import {
   applyOneTapBalanceAdjustment,
+  countTransactionsForAccount,
   dismissAccountBalanceWarning,
   getAccount,
   getAccountSmsBinding,
@@ -26,6 +27,9 @@ import type {
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { syncBoundSmsThreads, syncWatchedSmsSenders } from '@/services/sms-sync';
 import { formatMoney } from '@/utils/format';
+import { subscribeDataChanged } from '@/utils/toast';
+
+const PREVIEW_LIMIT = 40;
 
 export default function AccountDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -33,6 +37,7 @@ export default function AccountDetailScreen() {
 
   const [account, setAccount] = useState<Account | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [totalTxnCount, setTotalTxnCount] = useState(0);
   const [smsBinding, setSmsBinding] = useState<AccountSmsBinding | null>(null);
   const [balanceWarning, setBalanceWarning] = useState<AccountBalanceWarning | null>(null);
   const [smsPickerVisible, setSmsPickerVisible] = useState(false);
@@ -44,7 +49,8 @@ export default function AccountDetailScreen() {
       const acc = getAccount(String(id));
       setAccount(acc);
       if (acc) {
-        setTransactions(listTransactions(200, 0, acc.id));
+        setTransactions(listTransactions(PREVIEW_LIMIT, 0, acc.id));
+        setTotalTxnCount(countTransactionsForAccount(acc.id));
         setSmsBinding(getAccountSmsBinding(acc.id));
         setBalanceWarning(listAccountBalanceWarnings(acc.id)[0] || null);
       }
@@ -57,6 +63,7 @@ export default function AccountDetailScreen() {
     useCallback(() => {
       let active = true;
       loadAccount();
+      const unsubData = subscribeDataChanged(loadAccount);
       if (id) {
         syncBoundSmsThreads(String(id))
           .then(() => {
@@ -66,6 +73,7 @@ export default function AccountDetailScreen() {
       }
       return () => {
         active = false;
+        unsubData();
       };
     }, [id, loadAccount])
   );
@@ -179,10 +187,21 @@ export default function AccountDetailScreen() {
           }}
         />
 
-        <Text style={styles.sectionTitle}>Transactions ({transactions.length})</Text>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Transactions ({totalTxnCount})</Text>
+          {totalTxnCount > 0 ? (
+            <Pressable
+              hitSlop={8}
+              onPress={() =>
+                router.push({ pathname: '/transactions', params: { accountId: account.id } })
+              }>
+              <Text style={styles.explorerLink}>Search & Filter ›</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     );
-  }, [account, balanceWarning, handleToggleArchive, loadAccount, smsBinding, transactions.length]);
+  }, [account, balanceWarning, handleToggleArchive, loadAccount, smsBinding, totalTxnCount]);
 
   if (!account) {
     return (
@@ -213,6 +232,19 @@ export default function AccountDetailScreen() {
             onPress={handleOpenTransaction}
           />
         )}
+        ListFooterComponent={
+          totalTxnCount > PREVIEW_LIMIT ? (
+            <Pressable
+              style={styles.viewAllFooterBtn}
+              onPress={() =>
+                router.push({ pathname: '/transactions', params: { accountId: account.id } })
+              }>
+              <Text style={styles.viewAllFooterText}>
+                Search & filter all {totalTxnCount} transactions ›
+              </Text>
+            </Pressable>
+          ) : undefined
+        }
         ListEmptyComponent={
           <View style={styles.emptyTxns}>
             <Text style={styles.emptyTxnsText}>No transactions in this account yet.</Text>
@@ -379,11 +411,35 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 13,
   },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
   sectionTitle: {
     fontSize: 15,
     fontWeight: '700',
     color: '#212529',
-    marginBottom: 10,
+  },
+  explorerLink: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  viewAllFooterBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DEE2E6',
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  viewAllFooterText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
   },
   emptyTxns: {
     alignItems: 'center',

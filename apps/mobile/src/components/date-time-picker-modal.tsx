@@ -16,6 +16,7 @@ import {
 import { isPrefilledZero } from '@/utils/format';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
+import { SheetHeader } from './ui/sheet-header';
 
 export interface DateTimeValue {
   date: string; // YYYY-MM-DD
@@ -201,10 +202,11 @@ export function DateTimePickerModal({
 
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.88}>
-      <View style={styles.header}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.tzTag}>{tz}</Text>
-      </View>
+      <SheetHeader
+        title={title}
+        rightAction={<Text style={styles.tzTag}>{tz}</Text>}
+        onClose={onClose}
+      />
 
       <MagneticModalScrollView>
         {mode !== 'time' && (

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -10,6 +9,8 @@ import {
 } from 'react-native';
 
 import { KeyboardSheetModal } from '@/components/keyboard-sheet-modal';
+import { MagneticModalScrollView } from '@/components/magnetic-modal-scroll-view';
+import { SheetHeader } from '@/components/ui/sheet-header';
 import type {
   WidgetPeriodConfig,
   WidgetPeriodPreset,
@@ -92,17 +93,9 @@ export function WidgetSettingsModal({
 
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.86}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Feed Widget Settings</Text>
-        <Pressable style={styles.closeBtn} onPress={onClose}>
-          <Text style={styles.closeBtnText}>✕</Text>
-        </Pressable>
-      </View>
+      <SheetHeader title="Feed Widget Settings" onClose={onClose} />
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.scrollBody}>
+      <MagneticModalScrollView contentContainerStyle={styles.scrollBody}>
         {/* Expense Pie Chart Widget */}
         <View style={styles.sectionCard}>
           <View style={styles.toggleRow}>
@@ -206,7 +199,7 @@ export function WidgetSettingsModal({
             </>
           ) : null}
         </View>
-      </ScrollView>
+      </MagneticModalScrollView>
 
       <Pressable style={styles.applyBtn} onPress={handleApply}>
         <Text style={styles.applyBtnText}>Save Widget Settings</Text>

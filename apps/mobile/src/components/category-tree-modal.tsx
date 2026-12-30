@@ -16,6 +16,7 @@ import {
 import { Category, TransactionType } from '@/db/types';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
 import { MagneticModalScrollView } from './magnetic-modal-scroll-view';
+import { SheetHeader } from './ui/sheet-header';
 
 interface CategoryTreeModalProps {
   visible: boolean;
@@ -123,32 +124,43 @@ export function CategoryTreeModal({
 
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.82}>
-      <View style={styles.header}>
-            <Text style={styles.title}>Choose Category</Text>
-            <View style={styles.headerActions}>
-              {onManage && (
-                <TouchableOpacity
-                  style={styles.manageBtn}
-                  onPress={() => {
-                    onClose();
-                    onManage();
-                  }}>
-                  <Text style={styles.manageBtnText}>Customize</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Text style={styles.closeBtnText}>Done</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+      <SheetHeader
+        title="Choose Category"
+        rightAction={
+          onManage ? (
+            <TouchableOpacity
+              hitSlop={8}
+              style={styles.manageBtn}
+              onPress={() => {
+                onClose();
+                onManage();
+              }}>
+              <Text style={styles.manageBtnText}>Customize</Text>
+            </TouchableOpacity>
+          ) : undefined
+        }
+        onClose={onClose}
+      />
 
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search categories..."
-            placeholderTextColor="#ADB5BD"
-            value={search}
-            onChangeText={setSearch}
-          />
+      <View style={styles.searchWrap}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search categories..."
+          placeholderTextColor="#ADB5BD"
+          value={search}
+          onChangeText={setSearch}
+        />
+        {search.length > 0 ? (
+          <TouchableOpacity
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Clear category search"
+            style={styles.clearSearchBtn}
+            onPress={() => setSearch('')}>
+            <Text style={styles.clearSearchText}>✕</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
           <MagneticModalScrollView style={styles.list}>
             {search.trim().length > 0 ? (
@@ -225,16 +237,36 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#495057',
   },
+  searchWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
   searchInput: {
     backgroundColor: '#F8F9FA',
     borderWidth: 1,
     borderColor: '#DEE2E6',
     borderRadius: 12,
     paddingHorizontal: 12,
+    paddingRight: 36,
     paddingVertical: 10,
     fontSize: 14,
     color: '#212529',
-    marginBottom: 12,
+  },
+  clearSearchBtn: {
+    position: 'absolute',
+    right: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#E9ECEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearSearchText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#495057',
   },
   list: {
     flexGrow: 0,

@@ -1,4 +1,14 @@
-import type { Account, AccountType, Category, CategoryKind, TransactionType } from './types';
+import type {
+  Account,
+  AccountType,
+  Category,
+  CategoryKind,
+  PredictionCorrectionField,
+  PredictionCorrectionSource,
+  RecurringFrequency,
+  SmsSuggestionStatus,
+  TransactionType,
+} from './types';
 import { isIncomeCategory } from './category-tree';
 import {
   computeTimestampUnix,
@@ -8,55 +18,11 @@ import {
   normalizeTimeString,
 } from '../utils/datetime';
 
-export const EXPORT_SCHEMA_VERSION = 'finn-mobile-export-v1';
+export const EXPORT_SCHEMA_VERSION = 'finn-mobile-export-v2';
 
-export const JOINED_CSV_COLUMNS = [
-  'id',
-  'date',
-  'time',
-  'timezone',
-  'timestamp_unix',
-  'type',
-  'amount',
-  'currency',
-  'exchange_rate',
-  'converted_amount',
-  'account_id',
-  'account_name',
-  'account_type',
-  'account_currency',
-  'account_initial_balance',
-  'account_icon',
-  'account_color',
-  'account_note',
-  'to_account_id',
-  'to_account_name',
-  'to_account_type',
-  'to_account_currency',
-  'to_account_initial_balance',
-  'category_id',
-  'category_name',
-  'category_kind',
-  'category_icon',
-  'category_color',
-  'parent_category_id',
-  'parent_category_name',
-  'parent_category_icon',
-  'parent_category_color',
-  'category_path',
-  'payee',
-  'note',
-  'tags',
-  'location_name',
-  'latitude',
-  'longitude',
-  'recurring_id',
-  'recurring_frequency',
-  'recurring_interval',
-  'recurring_anchor_date',
-  'created_at',
-  'updated_at',
-] as const;
+export function isSecretMetaKey(key: string): boolean {
+  return /token|secret|password/i.test(key);
+}
 
 export interface JoinedExportTransactionRow {
   id: string;
@@ -95,6 +61,7 @@ export interface JoinedExportTransactionRow {
   payee: string | null;
   note: string | null;
   tags: string[];
+  attachments: string[] | null;
   location_name: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -104,6 +71,7 @@ export interface JoinedExportTransactionRow {
   recurring_anchor_date: string | null;
   created_at: string;
   updated_at: string;
+  is_deleted: boolean;
 }
 
 export interface ExportCategoryRecord {
@@ -117,6 +85,88 @@ export interface ExportCategoryRecord {
   kind: CategoryKind;
   is_system: boolean;
   archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExportRecurringTransactionRecord {
+  id: string;
+  series_id: string;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  account_id: string;
+  to_account_id: string | null;
+  category_id: string | null;
+  payee: string | null;
+  note: string | null;
+  frequency: RecurringFrequency;
+  interval_count: number;
+  anchor_date: string;
+  scheduled_time: string | null;
+  timezone: string | null;
+  end_date: string | null;
+  next_due_date: string;
+  next_override_date: string | null;
+  auto_submit: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExportPredictionCorrectionRecord {
+  id: string;
+  source: PredictionCorrectionSource;
+  field: PredictionCorrectionField;
+  predicted_value: string | null;
+  corrected_value: string | null;
+  context_json: string | null;
+  transaction_id: string | null;
+  sms_suggestion_id: string | null;
+  created_at: string;
+}
+
+export interface ExportAccountSmsBindingRecord {
+  account_id: string;
+  thread_id: string;
+  sender_address: string;
+  min_date_ms: number;
+  last_sms_balance: number | null;
+  last_sms_balance_currency: string | null;
+  last_sms_balance_date_ms: number | null;
+  dismissed_balance_date_ms: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExportSmsSuggestionRecord {
+  id: string;
+  sms_id: string;
+  account_id: string;
+  sender_address: string;
+  sms_date_ms: number;
+  date: string;
+  time: string;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  original_amount: number | null;
+  original_currency: string | null;
+  merchant: string | null;
+  merchant_raw: string | null;
+  category_id: string | null;
+  predicted_category_id: string | null;
+  remaining_balance: number | null;
+  balance_currency: string | null;
+  note: string | null;
+  raw_body: string;
+  rule_id: string;
+  status: SmsSuggestionStatus;
+  transaction_id: string | null;
+  duplicate_of_txn_id: string | null;
+  location_name: string | null;
+  latitude: number | null;
+  longitude: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -139,6 +189,11 @@ export interface ExportBundleJson {
   }>;
   categories: ExportCategoryRecord[];
   transactions: JoinedExportTransactionRow[];
+  recurring_transactions: ExportRecurringTransactionRecord[];
+  prediction_corrections: ExportPredictionCorrectionRecord[];
+  account_sms_bindings: ExportAccountSmsBindingRecord[];
+  sms_suggestions: ExportSmsSuggestionRecord[];
+  settings: Record<string, string>;
 }
 
 export interface NormalizedImportAccount {
@@ -185,12 +240,14 @@ export interface NormalizedImportTransaction {
   payee: string | null;
   note: string | null;
   tags: string[];
+  attachments: string[] | null;
   location_name: string | null;
   latitude: number | null;
   longitude: number | null;
   recurring_id: string | null;
   created_at: string;
   updated_at: string;
+  is_deleted: boolean;
 }
 
 export interface NormalizedImportPlan {
@@ -198,6 +255,16 @@ export interface NormalizedImportPlan {
   accounts: NormalizedImportAccount[];
   categories: NormalizedImportCategory[];
   transactions: NormalizedImportTransaction[];
+  recurring_transactions: ExportRecurringTransactionRecord[];
+  hasRecurringTransactions: boolean;
+  prediction_corrections: ExportPredictionCorrectionRecord[];
+  hasPredictionCorrections: boolean;
+  account_sms_bindings: ExportAccountSmsBindingRecord[];
+  hasAccountSmsBindings: boolean;
+  sms_suggestions: ExportSmsSuggestionRecord[];
+  hasSmsSuggestions: boolean;
+  settings: Record<string, string>;
+  hasSettings: boolean;
   skippedRows: number;
   warnings: string[];
 }
@@ -210,69 +277,32 @@ const VALID_ACCOUNT_TYPES = new Set<AccountType>([
   'investment',
 ]);
 
-function csvEscape(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  const str = String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
+const VALID_FREQUENCIES = new Set<RecurringFrequency>([
+  'daily',
+  'weekly',
+  'monthly',
+  'yearly',
+]);
 
-export function serializeJoinedCsv(rows: JoinedExportTransactionRow[]): string {
-  const lines: string[] = [JOINED_CSV_COLUMNS.join(',')];
-  for (const r of rows) {
-    const vals: Record<(typeof JOINED_CSV_COLUMNS)[number], unknown> = {
-      id: r.id,
-      date: r.date,
-      time: r.time ?? '',
-      timezone: r.timezone ?? '',
-      timestamp_unix: r.timestamp_unix,
-      type: r.type,
-      amount: r.amount,
-      currency: r.currency,
-      exchange_rate: r.exchange_rate ?? 1,
-      converted_amount: r.converted_amount ?? r.amount,
-      account_id: r.account_id,
-      account_name: r.account_name,
-      account_type: r.account_type,
-      account_currency: r.account_currency,
-      account_initial_balance: r.account_initial_balance,
-      account_icon: r.account_icon ?? '',
-      account_color: r.account_color ?? '',
-      account_note: r.account_note ?? '',
-      to_account_id: r.to_account_id ?? '',
-      to_account_name: r.to_account_name ?? '',
-      to_account_type: r.to_account_type ?? '',
-      to_account_currency: r.to_account_currency ?? '',
-      to_account_initial_balance: r.to_account_initial_balance ?? '',
-      category_id: r.category_id ?? '',
-      category_name: r.category_name ?? '',
-      category_kind: r.category_kind ?? '',
-      category_icon: r.category_icon ?? '',
-      category_color: r.category_color ?? '',
-      parent_category_id: r.parent_category_id ?? '',
-      parent_category_name: r.parent_category_name ?? '',
-      parent_category_icon: r.parent_category_icon ?? '',
-      parent_category_color: r.parent_category_color ?? '',
-      category_path: r.category_path ?? '',
-      payee: r.payee ?? '',
-      note: r.note ?? '',
-      tags: r.tags.length > 0 ? r.tags.join(';') : '',
-      location_name: r.location_name ?? '',
-      latitude: r.latitude ?? '',
-      longitude: r.longitude ?? '',
-      recurring_id: r.recurring_id ?? '',
-      recurring_frequency: r.recurring_frequency ?? '',
-      recurring_interval: r.recurring_interval ?? '',
-      recurring_anchor_date: r.recurring_anchor_date ?? '',
-      created_at: r.created_at,
-      updated_at: r.updated_at,
-    };
-    lines.push(JOINED_CSV_COLUMNS.map((col) => csvEscape(vals[col])).join(','));
-  }
-  return lines.join('\n') + '\n';
-}
+const VALID_PRED_SOURCES = new Set<PredictionCorrectionSource>([
+  'manual_add',
+  'sms_suggestion',
+]);
+
+const VALID_PRED_FIELDS = new Set<PredictionCorrectionField>([
+  'account',
+  'type',
+  'category',
+  'amount',
+]);
+
+const VALID_SMS_STATUSES = new Set<SmsSuggestionStatus>([
+  'pending',
+  'accepted',
+  'dismissed',
+  'reversed',
+  'matched_existing',
+]);
 
 export function serializeExportJson(bundle: ExportBundleJson): string {
   return JSON.stringify(bundle, null, 2);
@@ -280,7 +310,7 @@ export function serializeExportJson(bundle: ExportBundleJson): string {
 
 /**
  * RFC 4180 CSV parser supporting quoted fields, escaped `""`, embedded newlines,
- * CRLF/LF line endings, and optional UTF-8 BOM.
+ * CRLF/LF line endings, and optional UTF-8 BOM (kept for external CSV imports).
  */
 export function parseCsvTable(rawText: string): Array<Record<string, string>> {
   const text = rawText.replace(/^\uFEFF/, '');
@@ -362,6 +392,13 @@ function asNum(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function asBool(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  const s = asStr(v).toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes';
+}
+
 function asAccountType(raw: string): AccountType {
   const lower = raw.trim().toLowerCase() as AccountType;
   return VALID_ACCOUNT_TYPES.has(lower) ? lower : 'checking';
@@ -412,9 +449,32 @@ function parseTagsValue(raw: unknown): string[] {
     .filter(Boolean);
 }
 
+function parseAttachmentsValue(raw: unknown): string[] | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (Array.isArray(raw)) {
+    const items = raw.map((item) => String(item).trim()).filter(Boolean);
+    return items.length > 0 ? items : [];
+  }
+  const s = asStr(raw);
+  if (!s) return null;
+  if (s.startsWith('[')) {
+    try {
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr)) {
+        return arr.map((item) => String(item).trim()).filter(Boolean);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return [s];
+}
+
 /**
- * Parses CSV or JSON import text and resolves a consistent, FK-safe plan of
- * accounts, categories (topologically ordered parents -> children), and transactions.
+ * Parses JSON (full v2/v1 export or array) or external CSV import text and resolves
+ * a consistent, FK-safe plan covering accounts, categories, transactions (including
+ * attachments & soft deletes), recurring schedules, prediction corrections, SMS data,
+ * and non-secret settings.
  */
 export function buildNormalizedImportPlan(opts: {
   rawText: string;
@@ -437,6 +497,16 @@ export function buildNormalizedImportPlan(opts: {
   let rawAccounts: Array<Record<string, unknown>> = [];
   let rawCategories: Array<Record<string, unknown>> = [];
   let rawTxns: Array<Record<string, unknown>> = [];
+  let rawRecurring: Array<Record<string, unknown>> = [];
+  let hasRecurringTransactions = false;
+  let rawPredictions: Array<Record<string, unknown>> = [];
+  let hasPredictionCorrections = false;
+  let rawSmsBindings: Array<Record<string, unknown>> = [];
+  let hasAccountSmsBindings = false;
+  let rawSmsSuggestions: Array<Record<string, unknown>> = [];
+  let hasSmsSuggestions = false;
+  let rawSettings: Record<string, unknown> = {};
+  let hasSettings = false;
 
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     format = 'json';
@@ -447,7 +517,9 @@ export function buildNormalizedImportPlan(opts: {
       throw new Error('Invalid JSON file.');
     }
     if (Array.isArray(parsed)) {
-      rawTxns = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+      rawTxns = parsed.filter(
+        (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+      );
     } else if (parsed && typeof parsed === 'object') {
       const obj = parsed as Record<string, unknown>;
       if (Array.isArray(obj.accounts)) {
@@ -465,6 +537,34 @@ export function buildNormalizedImportPlan(opts: {
           (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
         );
       }
+      if (Array.isArray(obj.recurring_transactions)) {
+        hasRecurringTransactions = true;
+        rawRecurring = obj.recurring_transactions.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      }
+      if (Array.isArray(obj.prediction_corrections)) {
+        hasPredictionCorrections = true;
+        rawPredictions = obj.prediction_corrections.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      }
+      if (Array.isArray(obj.account_sms_bindings)) {
+        hasAccountSmsBindings = true;
+        rawSmsBindings = obj.account_sms_bindings.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      }
+      if (Array.isArray(obj.sms_suggestions)) {
+        hasSmsSuggestions = true;
+        rawSmsSuggestions = obj.sms_suggestions.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      }
+      if (obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)) {
+        hasSettings = true;
+        rawSettings = obj.settings as Record<string, unknown>;
+      }
     } else {
       throw new Error('Unsupported JSON structure. Expected an object or array of transactions.');
     }
@@ -473,8 +573,17 @@ export function buildNormalizedImportPlan(opts: {
     rawTxns = parseCsvTable(trimmed);
   }
 
-  if (rawAccounts.length === 0 && rawCategories.length === 0 && rawTxns.length === 0) {
-    throw new Error('No accounts, categories, or transactions found in the selected file.');
+  if (
+    rawAccounts.length === 0 &&
+    rawCategories.length === 0 &&
+    rawTxns.length === 0 &&
+    rawRecurring.length === 0 &&
+    rawPredictions.length === 0 &&
+    rawSmsBindings.length === 0 &&
+    rawSmsSuggestions.length === 0 &&
+    Object.keys(rawSettings).length === 0
+  ) {
+    throw new Error('No importable data found in the selected file.');
   }
 
   // -------------------------------------------------------------------------
@@ -523,7 +632,7 @@ export function buildNormalizedImportPlan(opts: {
       color: asStr(ra.color) || null,
       icon: asStr(ra.icon) || '💳',
       note: asStr(ra.note) || null,
-      archived: Boolean(ra.archived),
+      archived: asBool(ra.archived),
       created_at: asStr(ra.created_at) || nowIso,
       updated_at: asStr(ra.updated_at) || nowIso,
     });
@@ -619,8 +728,8 @@ export function buildNormalizedImportPlan(opts: {
       icon: asStr(rc.icon) || '📦',
       color: asStr(rc.color) || null,
       kind,
-      is_system: Boolean(rc.is_system),
-      archived: Boolean(rc.archived),
+      is_system: asBool(rc.is_system),
+      archived: asBool(rc.archived),
       created_at: asStr(rc.created_at) || nowIso,
       updated_at: asStr(rc.updated_at) || nowIso,
     });
@@ -845,13 +954,194 @@ export function buildNormalizedImportPlan(opts: {
       payee: asStr(row.payee) || null,
       note: asStr(row.note) || null,
       tags: parseTagsValue(row.tags),
+      attachments: parseAttachmentsValue(row.attachments),
       location_name: asStr(row.location_name) || null,
       latitude: lat,
       longitude: lon,
       recurring_id: asStr(row.recurring_id) || null,
       created_at: asStr(row.created_at) || nowIso,
       updated_at: asStr(row.updated_at) || nowIso,
+      is_deleted: asBool(row.is_deleted),
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse & normalize recurring_transactions
+  // -------------------------------------------------------------------------
+  const recurring_transactions: ExportRecurringTransactionRecord[] = [];
+  for (const r of rawRecurring) {
+    const accountId = asStr(r.account_id);
+    const txnType = asTxnType(asStr(r.type));
+    const amount = asNum(r.amount);
+    const freqRaw = asStr(r.frequency).toLowerCase() as RecurringFrequency;
+    const anchorDate = normalizeDateYmd(asStr(r.anchor_date));
+    const nextDueDate = normalizeDateYmd(asStr(r.next_due_date));
+    if (
+      !accountId ||
+      !accById.has(accountId) ||
+      !txnType ||
+      amount === null ||
+      amount <= 0 ||
+      !VALID_FREQUENCIES.has(freqRaw) ||
+      !anchorDate ||
+      !nextDueDate
+    ) {
+      skippedRows += 1;
+      continue;
+    }
+    const toAccRaw = asStr(r.to_account_id);
+    const toAccountId = toAccRaw && accById.has(toAccRaw) ? toAccRaw : null;
+    if (txnType === 'transfer' && !toAccountId) {
+      skippedRows += 1;
+      continue;
+    }
+    const catRaw = asStr(r.category_id);
+    const categoryId = catRaw && catById.has(catRaw) ? catRaw : null;
+    const id = asStr(r.id) || opts.idGenerator();
+    recurring_transactions.push({
+      id,
+      series_id: asStr(r.series_id) || id,
+      type: txnType,
+      amount: Math.abs(amount),
+      currency: (asStr(r.currency) || accById.get(accountId)!.currency).toUpperCase().slice(0, 3),
+      account_id: accountId,
+      to_account_id: toAccountId,
+      category_id: categoryId,
+      payee: asStr(r.payee) || null,
+      note: asStr(r.note) || null,
+      frequency: freqRaw,
+      interval_count: Math.max(1, Math.floor(asNum(r.interval_count) ?? 1)),
+      anchor_date: anchorDate,
+      scheduled_time: asStr(r.scheduled_time) || null,
+      timezone: asStr(r.timezone) || null,
+      end_date: normalizeDateYmd(asStr(r.end_date)) || null,
+      next_due_date: nextDueDate,
+      next_override_date: normalizeDateYmd(asStr(r.next_override_date)) || null,
+      auto_submit: asBool(r.auto_submit),
+      active: r.active === undefined ? true : asBool(r.active),
+      created_at: asStr(r.created_at) || nowIso,
+      updated_at: asStr(r.updated_at) || nowIso,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse & normalize prediction_corrections
+  // -------------------------------------------------------------------------
+  const prediction_corrections: ExportPredictionCorrectionRecord[] = [];
+  for (const p of rawPredictions) {
+    const source = asStr(p.source) as PredictionCorrectionSource;
+    const field = asStr(p.field) as PredictionCorrectionField;
+    if (!VALID_PRED_SOURCES.has(source) || !VALID_PRED_FIELDS.has(field)) {
+      skippedRows += 1;
+      continue;
+    }
+    prediction_corrections.push({
+      id: asStr(p.id) || opts.idGenerator(),
+      source,
+      field,
+      predicted_value: p.predicted_value === undefined || p.predicted_value === null ? null : String(p.predicted_value),
+      corrected_value: p.corrected_value === undefined || p.corrected_value === null ? null : String(p.corrected_value),
+      context_json: p.context_json === undefined || p.context_json === null ? null : String(p.context_json),
+      transaction_id: asStr(p.transaction_id) || null,
+      sms_suggestion_id: asStr(p.sms_suggestion_id) || null,
+      created_at: asStr(p.created_at) || nowIso,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse & normalize account_sms_bindings
+  // -------------------------------------------------------------------------
+  const account_sms_bindings: ExportAccountSmsBindingRecord[] = [];
+  for (const b of rawSmsBindings) {
+    const accountId = asStr(b.account_id);
+    const threadId = asStr(b.thread_id);
+    const senderAddress = asStr(b.sender_address);
+    if (!accountId || !accById.has(accountId) || !threadId || !senderAddress) {
+      skippedRows += 1;
+      continue;
+    }
+    account_sms_bindings.push({
+      account_id: accountId,
+      thread_id: threadId,
+      sender_address: senderAddress,
+      min_date_ms: Math.floor(asNum(b.min_date_ms) ?? 0),
+      last_sms_balance: asNum(b.last_sms_balance),
+      last_sms_balance_currency: asStr(b.last_sms_balance_currency) || null,
+      last_sms_balance_date_ms: asNum(b.last_sms_balance_date_ms),
+      dismissed_balance_date_ms: asNum(b.dismissed_balance_date_ms),
+      created_at: asStr(b.created_at) || nowIso,
+      updated_at: asStr(b.updated_at) || nowIso,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse & normalize sms_suggestions
+  // -------------------------------------------------------------------------
+  const sms_suggestions: ExportSmsSuggestionRecord[] = [];
+  for (const s of rawSmsSuggestions) {
+    const accountId = asStr(s.account_id);
+    const smsId = asStr(s.sms_id);
+    const senderAddress = asStr(s.sender_address);
+    const smsDateMs = asNum(s.sms_date_ms);
+    const dateYmd = normalizeDateYmd(asStr(s.date));
+    const txnType = asTxnType(asStr(s.type));
+    const amount = asNum(s.amount);
+    const statusRaw = (asStr(s.status) || 'pending') as SmsSuggestionStatus;
+    if (
+      !accountId ||
+      !accById.has(accountId) ||
+      !smsId ||
+      !senderAddress ||
+      smsDateMs === null ||
+      !dateYmd ||
+      !txnType ||
+      amount === null
+    ) {
+      skippedRows += 1;
+      continue;
+    }
+    sms_suggestions.push({
+      id: asStr(s.id) || opts.idGenerator(),
+      sms_id: smsId,
+      account_id: accountId,
+      sender_address: senderAddress,
+      sms_date_ms: Math.floor(smsDateMs),
+      date: dateYmd,
+      time: normalizeTimeString(asStr(s.time) || '00:00:00'),
+      type: txnType,
+      amount: Math.abs(amount),
+      currency: (asStr(s.currency) || accById.get(accountId)!.currency).toUpperCase().slice(0, 3),
+      original_amount: asNum(s.original_amount),
+      original_currency: asStr(s.original_currency) || null,
+      merchant: asStr(s.merchant) || null,
+      merchant_raw: asStr(s.merchant_raw) || null,
+      category_id: asStr(s.category_id) || null,
+      predicted_category_id: asStr(s.predicted_category_id) || null,
+      remaining_balance: asNum(s.remaining_balance),
+      balance_currency: asStr(s.balance_currency) || null,
+      note: asStr(s.note) || null,
+      raw_body: s.raw_body === undefined || s.raw_body === null ? '' : String(s.raw_body),
+      rule_id: asStr(s.rule_id) || 'imported',
+      status: VALID_SMS_STATUSES.has(statusRaw) ? statusRaw : 'pending',
+      transaction_id: asStr(s.transaction_id) || null,
+      duplicate_of_txn_id: asStr(s.duplicate_of_txn_id) || null,
+      location_name: asStr(s.location_name) || null,
+      latitude: asNum(s.latitude),
+      longitude: asNum(s.longitude),
+      created_at: asStr(s.created_at) || nowIso,
+      updated_at: asStr(s.updated_at) || nowIso,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse & filter non-secret settings
+  // -------------------------------------------------------------------------
+  const settings: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawSettings)) {
+    const key = k.trim();
+    if (!key || isSecretMetaKey(key)) continue;
+    if (v === null || v === undefined) continue;
+    settings[key] = String(v);
   }
 
   // Topologically sort categories so parents are always inserted before children
@@ -879,6 +1169,16 @@ export function buildNormalizedImportPlan(opts: {
     accounts: Array.from(accById.values()),
     categories: orderedCats,
     transactions,
+    recurring_transactions,
+    hasRecurringTransactions,
+    prediction_corrections,
+    hasPredictionCorrections,
+    account_sms_bindings,
+    hasAccountSmsBindings,
+    sms_suggestions,
+    hasSmsSuggestions,
+    settings,
+    hasSettings,
     skippedRows,
     warnings,
   };

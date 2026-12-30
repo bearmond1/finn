@@ -1,32 +1,49 @@
-"""Export API router for CSV, JSON, and Parquet downloads."""
+"""Export API router for full JSON and Parquet downloads."""
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response
 
 from finnapi.auth import UserOut, get_current_user
 from finnapi.database import get_pool
 
 router = APIRouter(prefix="/export", tags=["export"])
 
+EXPORT_SCHEMA_VERSION = "finn-api-export-v2"
 
-async def _fetch_export_rows(
+
+def _serialize_record(row) -> dict[str, Any]:
+    res: dict[str, Any] = {}
+    for k, v in dict(row).items():
+        if isinstance(v, (datetime, date)):
+            res[k] = v.isoformat()
+        elif hasattr(v, "__str__") and type(v).__name__ in ("UUID", "Decimal"):
+            res[k] = str(v)
+        elif k in ("tags", "attachments") and isinstance(v, str):
+            try:
+                res[k] = json.loads(v)
+            except Exception:
+                res[k] = v
+        else:
+            res[k] = v
+    return res
+
+
+async def _fetch_transaction_rows(
     user_id,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
 ):
     pool = await get_pool()
-    conditions = ["user_id = $1", "is_deleted = FALSE"]
+    conditions = ["user_id = $1"]
     params = [user_id]
     idx = 2
 
@@ -46,8 +63,8 @@ async def _fetch_export_rows(
             SELECT id, type, amount, currency, exchange_rate, converted_amount,
                    account_id, to_account_id, category_id,
                    date, time, timezone, timestamp_unix, payee, note,
-                   tags, attachments, location_name, latitude, longitude,
-                   created_at, updated_at
+                   tags, attachments, location_name, latitude, longitude, recurring_id,
+                   created_at, updated_at, is_deleted
             FROM transactions
             {where}
             ORDER BY timestamp_unix DESC, created_at DESC
@@ -63,86 +80,92 @@ async def export_json(
     to_date: Optional[date] = Query(None, description="End date YYYY-MM-DD"),
     user: UserOut = Depends(get_current_user),
 ):
-    rows = await _fetch_export_rows(user.id, from_date, to_date)
-    result = []
-    for r in rows:
-        d = dict(r)
-        d["id"] = str(d["id"])
-        d["account_id"] = str(d["account_id"])
-        if d.get("to_account_id"):
-            d["to_account_id"] = str(d["to_account_id"])
-        if d.get("category_id"):
-            d["category_id"] = str(d["category_id"])
-        d["amount"] = str(d["amount"])
-        d["exchange_rate"] = str(d["exchange_rate"])
-        d["converted_amount"] = str(d["converted_amount"])
-        d["date"] = d["date"].isoformat() if d.get("date") else None
-        d["created_at"] = d["created_at"].isoformat() if d.get("created_at") else None
-        d["updated_at"] = d["updated_at"].isoformat() if d.get("updated_at") else None
-        result.append(d)
+    pool = await get_pool()
+    txn_conditions = ["user_id = $1"]
+    txn_params = [user.id]
+    idx = 2
+    if from_date:
+        txn_conditions.append(f"date >= ${idx}")
+        txn_params.append(from_date)
+        idx += 1
+    if to_date:
+        txn_conditions.append(f"date <= ${idx}")
+        txn_params.append(to_date)
+        idx += 1
+    txn_where = "WHERE " + " AND ".join(txn_conditions)
 
-    content = json.dumps(result, indent=2)
+    async with pool.acquire() as conn:
+        acct_rows = await conn.fetch(
+            """
+            SELECT id, name, type, currency, initial_balance, color, icon, note,
+                   archived, created_at, updated_at
+            FROM accounts
+            WHERE user_id = $1
+            ORDER BY created_at ASC
+            """,
+            user.id,
+        )
+        cat_rows = await conn.fetch(
+            """
+            SELECT id, name, parent_id, icon, color, kind, is_system, archived,
+                   created_at, updated_at
+            FROM categories
+            WHERE user_id = $1
+            ORDER BY created_at ASC
+            """,
+            user.id,
+        )
+        txn_rows = await conn.fetch(
+            f"""
+            SELECT id, type, amount, currency, exchange_rate, converted_amount,
+                   account_id, to_account_id, category_id,
+                   date, time, timezone, timestamp_unix, payee, note,
+                   tags, attachments, location_name, latitude, longitude, recurring_id,
+                   created_at, updated_at, is_deleted
+            FROM transactions
+            {txn_where}
+            ORDER BY timestamp_unix DESC, created_at DESC
+            """,
+            *txn_params,
+        )
+        rec_rows = await conn.fetch(
+            """
+            SELECT id, series_id, type, amount, currency, account_id, to_account_id, category_id,
+                   payee, note, frequency, interval_count, anchor_date, scheduled_time, timezone,
+                   end_date, next_due_date, next_override_date, auto_submit, active,
+                   created_at, updated_at
+            FROM recurring_transactions
+            WHERE user_id = $1
+            ORDER BY created_at ASC
+            """,
+            user.id,
+        )
+        pred_rows = await conn.fetch(
+            """
+            SELECT id, source, field, predicted_value, corrected_value,
+                   context_json, transaction_id, sms_suggestion_id, created_at
+            FROM prediction_corrections
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            """,
+            user.id,
+        )
+
+    bundle = {
+        "schema_version": EXPORT_SCHEMA_VERSION,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "accounts": [_serialize_record(r) for r in acct_rows],
+        "categories": [_serialize_record(r) for r in cat_rows],
+        "transactions": [_serialize_record(r) for r in txn_rows],
+        "recurring_transactions": [_serialize_record(r) for r in rec_rows],
+        "prediction_corrections": [_serialize_record(r) for r in pred_rows],
+    }
+
+    content = json.dumps(bundle, indent=2)
     return Response(
         content=content,
         media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="transactions.json"'},
-    )
-
-
-@router.get("/csv")
-async def export_csv(
-    from_date: Optional[date] = Query(None, description="Start date YYYY-MM-DD"),
-    to_date: Optional[date] = Query(None, description="End date YYYY-MM-DD"),
-    user: UserOut = Depends(get_current_user),
-):
-    rows = await _fetch_export_rows(user.id, from_date, to_date)
-    output = io.StringIO()
-    fieldnames = [
-        "id",
-        "type",
-        "amount",
-        "currency",
-        "exchange_rate",
-        "converted_amount",
-        "account_id",
-        "to_account_id",
-        "category_id",
-        "date",
-        "time",
-        "timezone",
-        "timestamp_unix",
-        "payee",
-        "note",
-        "tags",
-        "attachments",
-        "location_name",
-        "latitude",
-        "longitude",
-        "created_at",
-        "updated_at",
-    ]
-    writer = csv.DictWriter(output, fieldnames=fieldnames)
-    writer.writeheader()
-
-    for r in rows:
-        d = dict(r)
-        d["id"] = str(d["id"])
-        d["account_id"] = str(d["account_id"])
-        d["to_account_id"] = str(d["to_account_id"]) if d.get("to_account_id") else ""
-        d["category_id"] = str(d["category_id"]) if d.get("category_id") else ""
-        d["amount"] = str(d["amount"])
-        d["exchange_rate"] = str(d["exchange_rate"])
-        d["converted_amount"] = str(d["converted_amount"])
-        d["date"] = d["date"].isoformat() if d.get("date") else ""
-        d["created_at"] = d["created_at"].isoformat() if d.get("created_at") else ""
-        d["updated_at"] = d["updated_at"].isoformat() if d.get("updated_at") else ""
-        writer.writerow(d)
-
-    output.seek(0)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="transactions.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="finn-export.json"'},
     )
 
 
@@ -152,7 +175,7 @@ async def export_parquet(
     to_date: Optional[date] = Query(None, description="End date YYYY-MM-DD"),
     user: UserOut = Depends(get_current_user),
 ):
-    rows = await _fetch_export_rows(user.id, from_date, to_date)
+    rows = await _fetch_transaction_rows(user.id, from_date, to_date)
 
     # In-memory DuckDB table to generate standard Parquet
     con = duckdb.connect()
@@ -164,8 +187,8 @@ async def export_parquet(
             account_id VARCHAR, to_account_id VARCHAR, category_id VARCHAR,
             date DATE, time VARCHAR, timezone VARCHAR, timestamp_unix BIGINT,
             payee VARCHAR, note VARCHAR, tags VARCHAR, attachments VARCHAR,
-            location_name VARCHAR, latitude DOUBLE, longitude DOUBLE,
-            created_at TIMESTAMP, updated_at TIMESTAMP
+            location_name VARCHAR, latitude DOUBLE, longitude DOUBLE, recurring_id VARCHAR,
+            created_at TIMESTAMP, updated_at TIMESTAMP, is_deleted BOOLEAN
         )
         """
     )
@@ -174,7 +197,7 @@ async def export_parquet(
         con.execute(
             """
             INSERT INTO export_txns VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             """,
             [
@@ -198,8 +221,10 @@ async def export_parquet(
                 r["location_name"],
                 r["latitude"],
                 r["longitude"],
+                str(r["recurring_id"]) if r.get("recurring_id") else None,
                 r["created_at"].replace(tzinfo=None),
                 r["updated_at"].replace(tzinfo=None),
+                bool(r["is_deleted"]),
             ],
         )
 

@@ -29,12 +29,21 @@ export {
   updateTransaction,
   linkTransactionToRecurring,
   deleteTransaction,
+  restoreTransaction,
+  countTransactionsForAccount,
+  listPayeeSuggestions,
   type ExpenseCategoryRow,
   type TransactionSortOption,
   type TransactionQueryFilter,
   type FilteredTransactionsCurrencyTotal,
   type FilteredTransactionsSummary,
 } from './transactions';
+
+export {
+  rankPayeeSuggestions,
+  type PayeeHistoryRow,
+  type PayeeSuggestion,
+} from './payee-suggestions-math';
 
 export {
   DEFAULT_WIDGET_PERIOD,
@@ -126,9 +135,11 @@ export {
   listPendingApprovalRecurring,
   approveRecurringOccurrence,
   skipRecurringOccurrence,
+  restoreRecurringScheduleSnapshot,
   shiftNextAndKeepSchedule,
   shiftNextAndAlterSchedule,
   formatRecurrenceSummary,
+  type RecurringScheduleSnapshot,
 } from './recurring';
 
 export {
@@ -144,6 +155,8 @@ export {
   updateSmsSuggestionCategory,
   acceptSmsSuggestion,
   dismissSmsSuggestion,
+  restoreSmsSuggestionPending,
+  restoreDismissedSmsSuggestions,
   dismissAllPendingSmsSuggestions,
   getAccountTransactionStats,
   linkSmsSuggestionToExisting,
@@ -152,7 +165,6 @@ export {
 
 export {
   buildJoinedExportBundle,
-  exportTransactionsCsv,
   exportTransactionsJson,
   createBackupCheckpoint,
   listBackupCheckpoints,

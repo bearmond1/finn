@@ -37,12 +37,10 @@ venv.bak/
 *.swp
 *.swo
 
-# DuckDB / Local data
+# Local databases & exports
 *.db
 *.db.wal
 *.parquet
-rates_cache.json
-config.toml
 
 # Testing / Linting
 .coverage

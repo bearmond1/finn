@@ -33,6 +33,7 @@ export default function CategoriesScreen() {
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [presetParentId, setPresetParentId] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
 
   const loadCategories = useCallback(() => {
     try {
@@ -67,20 +68,40 @@ export default function CategoriesScreen() {
     setEditorVisible(true);
   };
 
+  const toggleCollapse = (id: string) => {
+    setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const renderTreeNode = (node: CategoryTreeNode) => {
     const { category, children, depth } = node;
     const protectedCat = isProtectedCategory(category);
+    const hasChildren = children.length > 0;
+    const isCollapsed = Boolean(collapsedIds[category.id]);
+    const cappedIndent = Math.min(depth, 3) * 16;
 
     return (
       <View key={category.id}>
         <Pressable
           style={({ pressed }) => [
             styles.catCard,
-            { marginLeft: depth * 18 },
+            { marginLeft: cappedIndent },
             pressed && styles.pressed,
           ]}
           onPress={() => openEditModal(category)}>
           <View style={styles.catLeft}>
+            {hasChildren ? (
+              <TouchableOpacity
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={isCollapsed ? 'Expand subcategories' : 'Collapse subcategories'}
+                style={styles.collapseBtn}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  toggleCollapse(category.id);
+                }}>
+                <Text style={styles.collapseGlyph}>{isCollapsed ? '▸' : '▾'}</Text>
+              </TouchableOpacity>
+            ) : null}
             <View
               style={[
                 styles.catIconBox,
@@ -93,6 +114,11 @@ export default function CategoriesScreen() {
                 <Text style={styles.catName} numberOfLines={1}>
                   {category.name}
                 </Text>
+                {depth > 3 ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>L{depth + 1}</Text>
+                  </View>
+                ) : null}
                 {protectedCat ? (
                   <View style={styles.badge}>
                     <Text style={styles.badgeText}>Default</Text>
@@ -101,6 +127,7 @@ export default function CategoriesScreen() {
               </View>
               <Text style={styles.catMeta}>
                 {category.usage_count ?? 0} txn{(category.usage_count ?? 0) === 1 ? '' : 's'}
+                {hasChildren ? ` • ${children.length} sub` : ''}
                 {category.is_system ? ' • System' : ' • Custom'}
               </Text>
             </View>
@@ -108,6 +135,7 @@ export default function CategoriesScreen() {
 
           <View style={styles.catActions}>
             <TouchableOpacity
+              hitSlop={6}
               style={styles.subBtn}
               onPress={(e) => {
                 e.stopPropagation();
@@ -119,7 +147,7 @@ export default function CategoriesScreen() {
           </View>
         </Pressable>
 
-        {children.map(renderTreeNode)}
+        {hasChildren && !isCollapsed ? children.map(renderTreeNode) : null}
       </View>
     );
   };
@@ -253,7 +281,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    gap: 10,
+    gap: 8,
+  },
+  collapseBtn: {
+    width: 24,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collapseGlyph: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6C757D',
   },
   catIconBox: {
     width: 40,

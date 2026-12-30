@@ -62,10 +62,11 @@ export const SmsSuggestionsSection = React.memo(function SmsSuggestionsSection({
       <View style={styles.headerRow}>
         <Text style={styles.sectionTitle}>💬 Suggested from SMS ({suggestions.length})</Text>
         <View style={styles.headerActions}>
-          <Pressable onPress={onRescan}>
+          <Pressable hitSlop={8} onPress={onRescan}>
             <Text style={styles.actionLink}>↻ Scan</Text>
           </Pressable>
           <Pressable
+            hitSlop={8}
             onPress={() =>
               Alert.alert(
                 'Dismiss All Suggestions',
@@ -154,7 +155,12 @@ export const SmsSuggestionsSection = React.memo(function SmsSuggestionsSection({
                   </Text>
                 </Pressable>
 
-                <Pressable style={styles.dismissBtn} onPress={() => onDismiss(s)}>
+                <Pressable
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss SMS suggestion"
+                  style={styles.dismissBtn}
+                  onPress={() => onDismiss(s)}>
                   <Text style={styles.dismissBtnText}>✕</Text>
                 </Pressable>
               </View>
@@ -329,8 +335,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   dismissBtn: {
-    width: 34,
-    height: 34,
+    width: 38,
+    height: 38,
     borderRadius: 10,
     backgroundColor: '#F1F3F5',
     alignItems: 'center',

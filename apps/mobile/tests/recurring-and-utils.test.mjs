@@ -29,6 +29,9 @@ import {
 } from '../src/db/category-tree.ts';
 import { haversineMeters } from '../src/utils/geo.ts';
 import { clusterSpendingPlaces, pickTypicalId } from '../src/db/predictions-math.ts';
+import { ChartPalette, InteractionTokens, Palette, Radii } from '../src/constants/design-tokens.ts';
+import { getTransactionAppearance } from '../src/utils/transaction-display.ts';
+import { rankPayeeSuggestions } from '../src/db/payee-suggestions-math.ts';
 
 describe('recurring-schedule', () => {
   it('preserves anchor end-of-month and leap-day semantics', () => {
@@ -210,5 +213,66 @@ describe('category-tree & predictions-math', () => {
     ]);
     assert.equal(pins.length, 1);
     assert.equal(pins[0].totalByCurrency.GEL, 15);
+  });
+
+  it('maps centralized design tokens to transaction appearance semantics', () => {
+    assert.equal(getTransactionAppearance('expense').amountColor, Palette.expense);
+    assert.equal(getTransactionAppearance('income').amountColor, Palette.income);
+    assert.equal(getTransactionAppearance('transfer').amountColor, Palette.transfer);
+    assert.equal(
+      getTransactionAppearance('transfer', { isTransferIn: true }).amountColor,
+      Palette.income
+    );
+    assert.equal(ChartPalette.length, 8);
+    assert.equal(Radii.sheet, 24);
+    assert.equal(InteractionTokens.swipeSaveThresholdDx, -80);
+  });
+
+  it('ranks payee autocomplete suggestions by type, prefix/substring tier, and dominant category', () => {
+    const history = [
+      {
+        payee: 'Starbucks',
+        type: 'expense',
+        category_id: 'cat-coffee',
+        category_name: 'Coffee',
+        category_icon: '☕',
+        timestamp_unix: 100,
+      },
+      {
+        payee: 'Starbucks',
+        type: 'expense',
+        category_id: 'cat-coffee',
+        category_name: 'Coffee',
+        category_icon: '☕',
+        timestamp_unix: 200,
+      },
+      {
+        payee: 'Mega Star Market',
+        type: 'expense',
+        category_id: 'cat-groc',
+        category_name: 'Groceries',
+        category_icon: '🛒',
+        timestamp_unix: 300,
+      },
+      {
+        payee: 'Star Consulting LLC',
+        type: 'income',
+        category_id: 'cat-salary',
+        category_name: 'Salary',
+        category_icon: '💼',
+        timestamp_unix: 400,
+      },
+    ];
+
+    const prefixHits = rankPayeeSuggestions(history, 'star', 'expense');
+    assert.deepEqual(
+      prefixHits.map((s) => s.payee),
+      ['Starbucks', 'Mega Star Market']
+    );
+    assert.equal(prefixHits[0].categoryId, 'cat-coffee');
+    // Exact typed match is hidden once completed
+    assert.equal(rankPayeeSuggestions(history, 'starbucks', 'expense').length, 0);
+    // Transfers never return payee chips
+    assert.equal(rankPayeeSuggestions(history, 'star', 'transfer').length, 0);
   });
 });

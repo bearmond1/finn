@@ -1,60 +1,54 @@
-# fin – Personal Finance CLI
+# finnapi – Personal Finance Cloud Sync & Open Data API
 
-A personal finance CLI built with Python, Typer, DuckDB, Pydantic v2, and Rich.
+FastAPI backend for the Finn personal finance ecosystem, built with Python 3.11+, FastAPI, PostgreSQL (`asyncpg`, raw SQL, no ORM), Pydantic v2, and self-hosted JWT authentication.
 
 ## Installation
 
 ```bash
 cd fin
-pip install -e .
+pip install -e ".[dev]"
 ```
 
-## Usage
+## Running Locally
+
+### With Docker Compose (from repository root)
 
 ```bash
-fin --help
-fin account add
-fin account list
-fin category list
-fin transaction add --type expense
-fin transaction list
-fin export csv --output transactions.csv
+docker compose up --build
 ```
 
-## Commands
+### Direct Uvicorn
 
-### Accounts
-- `fin account add` – Add a new account
-- `fin account list` – List all accounts with balances
-- `fin account edit <id>` – Edit an account
-- `fin account archive <id>` – Archive an account
-
-### Categories
-- `fin category list` – List categories as a tree
-- `fin category add` – Add a new category
-- `fin category edit <id>` – Edit a category
-- `fin category archive <id>` – Archive a category
-
-### Transactions
-- `fin transaction add --type [income|expense|transfer]` – Add a transaction
-- `fin transaction list` – List transactions (with filters)
-- `fin transaction edit <id>` – Edit a transaction
-- `fin transaction delete <id>` – Soft-delete a transaction
-
-### Export
-- `fin export csv --output file.csv` – Export to CSV
-- `fin export json --output file.json` – Export to JSON
-- `fin export parquet --output file.parquet` – Export to Parquet
-
-## Flags
-- `--json` – Machine-readable JSON output on any command
-- `--dry-run` – Preview destructive operations without executing
+```bash
+finn-api
+# or
+uvicorn finnapi.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
 ## Configuration
 
-Config file: `~/.config/fin/config.toml` (Linux/Mac) or `~/AppData/Local/fin/config.toml` (Windows)
+Environment variables (see `finnapi/config.py`):
 
-```toml
-[currency]
-default = "USD"
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/finndb` | PostgreSQL connection string |
+| `SECRET_KEY` | `dev-secret-key-change-in-production-1234567890` | JWT signing secret (override in production) |
+
+## API Endpoints
+
+- `GET /health` – Service health check
+- `GET /openapi.json` – Auto-generated OpenAPI schema
+- `/api/v1/auth` – Registration and JWT login
+- `/api/v1/accounts` – Account CRUD and calculated balances
+- `/api/v1/categories` – Category tree CRUD
+- `/api/v1/transactions` – Transaction CRUD and filtering
+- `/api/v1/sync` – Single-active-device `push`, `pull`, and `status` (`accounts`, `categories`, `transactions`, `recurring_transactions`, `prediction_corrections`)
+- `/api/v1/export` – Full JSON backup (`json`, including soft deletes, recurring rules, and prediction corrections) and transaction `parquet` export
+
+## Regenerating the TypeScript Client
+
+After modifying API routes or Pydantic models, regenerate `packages/api-client/src/schema.d.ts` from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/gen-api-client.ps1
 ```

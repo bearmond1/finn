@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Palette, Radii } from '@/constants/theme';
 import type { AccountBalanceWarning } from '@/db/types';
 import { formatMoney } from '@/utils/format';
 
@@ -58,10 +59,10 @@ export const BalanceWarningCard = React.memo(function BalanceWarningCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFF9DB',
+    backgroundColor: Palette.warningSoft,
     borderWidth: 1,
-    borderColor: '#FFE066',
-    borderRadius: 16,
+    borderColor: Palette.warningBorder,
+    borderRadius: Radii.card,
     padding: 14,
     marginBottom: 12,
   },
@@ -75,7 +76,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#664D03',
+    color: Palette.warningText,
     flex: 1,
   },
   dismissBtn: {
@@ -85,27 +86,27 @@ const styles = StyleSheet.create({
   dismissText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#868E96',
+    color: Palette.textSubtle,
   },
   meta: {
     fontSize: 12,
-    color: '#664D03',
+    color: Palette.warningText,
     marginBottom: 4,
   },
   pendingNote: {
     fontSize: 11,
-    color: '#8C6D1F',
+    color: Palette.warningMuted,
     marginBottom: 8,
   },
   adjustBtn: {
     marginTop: 6,
-    backgroundColor: '#E67700',
+    backgroundColor: Palette.warning,
     paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: Radii.md,
     alignItems: 'center',
   },
   adjustBtnText: {
-    color: '#FFFFFF',
+    color: Palette.textInverse,
     fontSize: 13,
     fontWeight: '700',
   },

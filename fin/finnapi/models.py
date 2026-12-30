@@ -5,11 +5,26 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from finncore.models import AccountType, TransactionType
+
+class AccountType(str, Enum):
+    checking = "checking"
+    savings = "savings"
+    credit = "credit"
+    cash = "cash"
+    investment = "investment"
+    loan = "loan"
+    other = "other"
+
+
+class TransactionType(str, Enum):
+    income = "income"
+    expense = "expense"
+    transfer = "transfer"
 
 
 # --- Auth Schemas ---
@@ -77,6 +92,7 @@ class CategoryCreate(BaseModel):
     parent_id: Optional[uuid.UUID] = None
     icon: Optional[str] = None
     color: Optional[str] = None
+    kind: Optional[str] = None
     is_system: bool = False
 
 
@@ -85,6 +101,7 @@ class CategoryUpdate(BaseModel):
     parent_id: Optional[uuid.UUID] = None
     icon: Optional[str] = None
     color: Optional[str] = None
+    kind: Optional[str] = None
     archived: Optional[bool] = None
 
 
@@ -96,6 +113,7 @@ class CategoryResponse(BaseModel):
     parent_id: Optional[uuid.UUID] = None
     icon: Optional[str] = None
     color: Optional[str] = None
+    kind: Optional[str] = None
     is_system: bool
     archived: bool
     created_at: datetime
@@ -124,6 +142,7 @@ class TransactionCreate(BaseModel):
     location_name: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    recurring_id: Optional[uuid.UUID] = None
 
 
 class TransactionUpdate(BaseModel):
@@ -145,6 +164,7 @@ class TransactionUpdate(BaseModel):
     location_name: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    recurring_id: Optional[uuid.UUID] = None
     is_deleted: Optional[bool] = None
 
 
@@ -171,6 +191,7 @@ class TransactionResponse(BaseModel):
     location_name: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    recurring_id: Optional[uuid.UUID] = None
     created_at: datetime
     updated_at: datetime
     is_deleted: bool
@@ -197,6 +218,7 @@ class SyncCategoryItem(BaseModel):
     parent_id: Optional[uuid.UUID] = None
     icon: Optional[str] = None
     color: Optional[str] = None
+    kind: Optional[str] = None
     is_system: bool
     archived: bool
     created_at: Optional[datetime] = None
@@ -224,9 +246,47 @@ class SyncTransactionItem(BaseModel):
     location_name: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    recurring_id: Optional[uuid.UUID] = None
     created_at: datetime
     updated_at: datetime
     is_deleted: bool
+
+
+class SyncRecurringTransactionItem(BaseModel):
+    id: uuid.UUID
+    series_id: uuid.UUID
+    type: str
+    amount: Decimal
+    currency: str
+    account_id: uuid.UUID
+    to_account_id: Optional[uuid.UUID] = None
+    category_id: Optional[uuid.UUID] = None
+    payee: Optional[str] = None
+    note: Optional[str] = None
+    frequency: str
+    interval_count: int = 1
+    anchor_date: date
+    scheduled_time: Optional[str] = None
+    timezone: Optional[str] = None
+    end_date: Optional[date] = None
+    next_due_date: date
+    next_override_date: Optional[date] = None
+    auto_submit: bool = False
+    active: bool = True
+    created_at: datetime
+    updated_at: datetime
+
+
+class SyncPredictionCorrectionItem(BaseModel):
+    id: uuid.UUID
+    source: str
+    field: str
+    predicted_value: Optional[str] = None
+    corrected_value: Optional[str] = None
+    context_json: Optional[str] = None
+    transaction_id: Optional[uuid.UUID] = None
+    sms_suggestion_id: Optional[uuid.UUID] = None
+    created_at: datetime
 
 
 class SyncPushRequest(BaseModel):
@@ -235,6 +295,8 @@ class SyncPushRequest(BaseModel):
     accounts: list[SyncAccountItem] = Field(default_factory=list)
     categories: list[SyncCategoryItem] = Field(default_factory=list)
     transactions: list[SyncTransactionItem] = Field(default_factory=list)
+    recurring_transactions: list[SyncRecurringTransactionItem] = Field(default_factory=list)
+    prediction_corrections: list[SyncPredictionCorrectionItem] = Field(default_factory=list)
 
 
 class SyncPushResponse(BaseModel):
@@ -242,6 +304,8 @@ class SyncPushResponse(BaseModel):
     pushed_accounts: int
     pushed_categories: int
     pushed_transactions: int
+    pushed_recurring_transactions: int = 0
+    pushed_prediction_corrections: int = 0
     server_push_at: datetime
 
 
@@ -255,6 +319,8 @@ class SyncPullResponse(BaseModel):
     accounts: list[dict[str, Any]]
     categories: list[dict[str, Any]]
     transactions: list[dict[str, Any]]
+    recurring_transactions: list[dict[str, Any]] = Field(default_factory=list)
+    prediction_corrections: list[dict[str, Any]] = Field(default_factory=list)
     server_time: datetime
     last_push_device_id: Optional[str] = None
 

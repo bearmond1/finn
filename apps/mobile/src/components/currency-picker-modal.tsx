@@ -16,6 +16,7 @@ import {
 } from '@/constants/currencies';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { KeyboardSheetModal } from './keyboard-sheet-modal';
+import { SheetHeader } from './ui/sheet-header';
 
 interface CurrencyPickerModalProps {
   visible: boolean;
@@ -174,22 +175,29 @@ export function CurrencyPickerModal({
 
   return (
     <KeyboardSheetModal visible={visible} onClose={onClose} maxHeightRatio={0.86} fillHeight>
-      <View style={styles.header}>
-        <Text style={styles.title}>{title}</Text>
-        <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-          <Text style={styles.closeBtnText}>Close</Text>
-        </TouchableOpacity>
-      </View>
+      <SheetHeader title={title} onClose={onClose} />
 
-      <TextInput
-        style={styles.searchInput}
-        placeholder="Search currency (e.g. USD, Euro, Dram)..."
-        placeholderTextColor="#ADB5BD"
-        value={search}
-        onChangeText={setSearch}
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
+      <View style={styles.searchWrap}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search currency (e.g. USD, Euro, Dram)..."
+          placeholderTextColor="#ADB5BD"
+          value={search}
+          onChangeText={setSearch}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {search.length > 0 ? (
+          <TouchableOpacity
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Clear currency search"
+            style={styles.clearSearchBtn}
+            onPress={() => setSearch('')}>
+            <Text style={styles.clearSearchText}>✕</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       <View style={styles.listArea}>
         <FlatList
@@ -273,6 +281,7 @@ export function CurrencyPickerModal({
             {letters.map((letter) => (
               <TouchableOpacity
                 key={letter}
+                hitSlop={{ left: 10, right: 8, top: 3, bottom: 3 }}
                 style={styles.alphaCell}
                 onPress={() => {
                   jumpToLetter(letter);
@@ -321,16 +330,36 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#007AFF',
   },
+  searchWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
   searchInput: {
     backgroundColor: '#F8F9FA',
     borderWidth: 1,
     borderColor: '#DEE2E6',
     borderRadius: 12,
     paddingHorizontal: 12,
+    paddingRight: 36,
     paddingVertical: 10,
     fontSize: 14,
     color: '#212529',
-    marginBottom: 10,
+  },
+  clearSearchBtn: {
+    position: 'absolute',
+    right: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#E9ECEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearSearchText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#495057',
   },
   listArea: {
     flex: 1,
@@ -424,7 +453,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   alphaRail: {
-    width: 24,
+    width: 28,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 4,
@@ -434,7 +463,7 @@ const styles = StyleSheet.create({
   },
   alphaCell: {
     flex: 1,
-    width: 24,
+    width: 28,
     alignItems: 'center',
     justifyContent: 'center',
   },

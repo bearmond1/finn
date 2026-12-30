@@ -34,6 +34,8 @@ export {
   updateSmsSuggestionCategory,
   acceptSmsSuggestion,
   dismissSmsSuggestion,
+  restoreSmsSuggestionPending,
+  restoreDismissedSmsSuggestions,
   dismissAllPendingSmsSuggestions,
   type AccountTransactionStats,
   type MatchableAccountTransaction,
