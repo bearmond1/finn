@@ -15,10 +15,12 @@ import {
   listPayeeSuggestions,
   listTopUsedCategories,
   predictManualTransaction,
+  recordPredictionConfirmation,
   recordPredictionCorrection,
   updateTransaction,
   type AmountPill,
   type ManualPredictionResult,
+  type ManualSignalVectors,
   type PayeeSuggestion,
 } from '@/db/repo';
 import type { Account, Category, TransactionType } from '@/db/types';
@@ -42,15 +44,18 @@ import { notifyDataChanged, showToast } from '@/utils/toast';
 
 interface PredictedSnapshot {
   accountId: string | null;
+  runnerUpAccountId: string | null;
   accountFromParam: boolean;
   type: TransactionType | null;
   categoryId: string | null;
+  runnerUpCategoryId: string | null;
   topAmount: number | null;
   reason: string | null;
   timeBucket: string | null;
   isWeekend: boolean;
   isPaydayWindow: boolean;
   hasLocation: boolean;
+  signalVectors: ManualSignalVectors | null;
 }
 
 /**
@@ -151,6 +156,7 @@ export function useAddTransactionDraft(
   const typeManuallyPickedRef = useRef(savedDraft.typeManuallyPicked);
   const categoryManuallyPickedRef = useRef(savedDraft.categoryManuallyPicked);
   const lastAmountGuessedRef = useRef<string>('');
+  const lastPayeeGuessedRef = useRef<string>('');
   const lastAppliedLocTsRef = useRef<number | null>(null);
 
   const setType = useCallback((next: TransactionType) => {
@@ -298,6 +304,7 @@ export function useAddTransactionDraft(
       lockedAccountId?: string | null;
       lockedType?: TransactionType | null;
       typedAmount?: number | null;
+      typedPayee?: string | null;
       useLocation?: boolean;
     }): ManualPredictionResult => {
       const snap = getLocationSnapshot();
@@ -311,6 +318,7 @@ export function useAddTransactionDraft(
         lockedAccountId: opts.lockedAccountId,
         lockedType: opts.lockedType,
         typedAmount: opts.typedAmount ?? null,
+        typedPayee: opts.typedPayee ?? (savedDraft.payee.trim() || null),
         dateYmd: savedDraft.customDateTime?.date,
         timeStr: savedDraft.customDateTime?.time,
       });
@@ -366,27 +374,49 @@ export function useAddTransactionDraft(
         }
       }
 
+      const chosenAccId = pred.accountId || activeAcc?.id || null;
+      let runnerUpAccountId: string | null = null;
+      if (pred.signalVectors?.account && chosenAccId) {
+        let bestOther = -1;
+        for (const [aid, vec] of Object.entries(pred.signalVectors.account)) {
+          if (aid === chosenAccId) continue;
+          const sum = Object.values(vec).reduce((s, v) => s + v, 0);
+          if (sum > bestOther) {
+            bestOther = sum;
+            runnerUpAccountId = aid;
+          }
+        }
+      }
+      const chosenCatId =
+        activeType === 'transfer' ? null : (pred.categoryId || (activeCat ? activeCat.id : null));
+      const runnerUpCategoryId =
+        pred.topCategoryIds.find((cid) => cid !== chosenCatId) ?? null;
+
       if (opts?.recordAsBaseline || !savedDraft.predicted) {
         const snap = getLocationSnapshot();
         savedDraft.predicted = {
-          accountId: pred.accountId || activeAcc?.id || null,
+          accountId: chosenAccId,
+          runnerUpAccountId,
           accountFromParam: Boolean(opts?.accountFromParam),
           type: pred.type,
-          categoryId:
-            activeType === 'transfer' ? null : (pred.categoryId || (activeCat ? activeCat.id : null)),
+          categoryId: chosenCatId,
+          runnerUpCategoryId,
           topAmount: pred.topAmounts[0]?.amount ?? null,
           reason: pred.hint,
           timeBucket: pred.calendar.timeBucket,
           isWeekend: pred.calendar.isWeekend,
           isPaydayWindow: pred.calendar.isPaydayWindow,
           hasLocation: snap.latitude !== null && snap.longitude !== null,
+          signalVectors: pred.signalVectors ?? null,
         };
       } else if (!categoryManuallyPickedRef.current && pred.categoryId && activeType !== 'transfer') {
         savedDraft.predicted = {
           ...savedDraft.predicted,
           categoryId: pred.categoryId,
+          runnerUpCategoryId,
           topAmount: pred.topAmounts[0]?.amount ?? savedDraft.predicted.topAmount,
           reason: pred.hint ?? savedDraft.predicted.reason,
+          signalVectors: pred.signalVectors ?? savedDraft.predicted.signalVectors,
         };
       }
     },
@@ -582,7 +612,11 @@ export function useAddTransactionDraft(
           savedDraft.predicted = {
             ...savedDraft.predicted,
             categoryId: matchedCat.id,
+            runnerUpCategoryId:
+              pred.topCategoryIds.find((cid) => cid !== matchedCat.id) ??
+              savedDraft.predicted.runnerUpCategoryId,
             reason: pred.hint,
+            signalVectors: pred.signalVectors ?? savedDraft.predicted.signalVectors,
           };
         }
       }
@@ -596,6 +630,64 @@ export function useAddTransactionDraft(
     setGuessHint,
     setSelectedCategory,
     setType,
+    type,
+  ]);
+
+  // Re-score category when user types a payee / merchant (respecting manual category lock)
+  useEffect(() => {
+    const cleanPayee = payee.trim().toLowerCase();
+    if (!selectedAccount || type === 'transfer' || cleanPayee.length < 2) {
+      if (cleanPayee.length < 2) {
+        lastPayeeGuessedRef.current = '';
+      }
+      return;
+    }
+    if (categoryManuallyPickedRef.current) {
+      return;
+    }
+
+    const key = `${selectedAccount.id}:${type}:${cleanPayee}`;
+    if (lastPayeeGuessedRef.current === key) return;
+    lastPayeeGuessedRef.current = key;
+
+    const pred = runWeightedPrediction({
+      accs: accounts,
+      allCats: categories,
+      lockedAccountId: selectedAccount.id,
+      lockedType: type,
+      typedAmount: parsedAmount,
+      typedPayee: cleanPayee,
+      useLocation: isLocationGuessEnabled(),
+    });
+
+    if (pred.categoryId) {
+      const validCats = filterCategoriesByType(categories, type);
+      const matchedCat = validCats.find((c) => c.id === pred.categoryId);
+      if (matchedCat) {
+        setSelectedCategory(matchedCat);
+        setGuessHint(pred.hint);
+        if (savedDraft.predicted) {
+          savedDraft.predicted = {
+            ...savedDraft.predicted,
+            categoryId: matchedCat.id,
+            runnerUpCategoryId:
+              pred.topCategoryIds.find((cid) => cid !== matchedCat.id) ??
+              savedDraft.predicted.runnerUpCategoryId,
+            reason: pred.hint,
+            signalVectors: pred.signalVectors ?? savedDraft.predicted.signalVectors,
+          };
+        }
+      }
+    }
+  }, [
+    accounts,
+    categories,
+    parsedAmount,
+    payee,
+    runWeightedPrediction,
+    selectedAccount,
+    setGuessHint,
+    setSelectedCategory,
     type,
   ]);
 
@@ -758,6 +850,7 @@ export function useAddTransactionDraft(
     typeManuallyPickedRef.current = false;
     categoryManuallyPickedRef.current = false;
     lastAmountGuessedRef.current = '';
+    lastPayeeGuessedRef.current = '';
     setAmountStr('');
     setTxnCurrency(null);
     setCustomExchangeRate(null);
@@ -823,7 +916,7 @@ export function useAddTransactionDraft(
         longitude: snap.longitude,
       });
 
-      // Record telemetry whenever user corrected auto-suggested values
+      // Record telemetry & online weight adaptation (overrides + confirmations)
       if (baseline) {
         const baseCtx = {
           accountId: selectedAccount.id,
@@ -836,47 +929,80 @@ export function useAddTransactionDraft(
           hasLocation: baseline.hasLocation,
           reason: baseline.reason,
         };
+        const vecs = baseline.signalVectors;
 
-        if (
-          !baseline.accountFromParam &&
-          baseline.accountId &&
-          baseline.accountId !== selectedAccount.id
-        ) {
-          recordPredictionCorrection({
-            source: 'manual_add',
-            field: 'account',
-            predictedValue: baseline.accountId,
-            correctedValue: selectedAccount.id,
-            context: baseCtx,
-            transactionId: created.id,
-          });
+        if (!baseline.accountFromParam && baseline.accountId) {
+          if (baseline.accountId !== selectedAccount.id) {
+            recordPredictionCorrection({
+              source: 'manual_add',
+              field: 'account',
+              predictedValue: baseline.accountId,
+              correctedValue: selectedAccount.id,
+              context: {
+                ...baseCtx,
+                predSignals: vecs?.account?.[baseline.accountId] ?? null,
+                actualSignals: vecs?.account?.[selectedAccount.id] ?? null,
+              },
+              transactionId: created.id,
+            });
+          } else if (vecs?.account?.[selectedAccount.id]) {
+            recordPredictionConfirmation({
+              head: 'account',
+              chosenSignals: vecs.account[selectedAccount.id],
+              runnerUpSignals: baseline.runnerUpAccountId
+                ? (vecs.account[baseline.runnerUpAccountId] ?? null)
+                : null,
+            });
+          }
         }
 
-        if (baseline.type && baseline.type !== type) {
-          recordPredictionCorrection({
-            source: 'manual_add',
-            field: 'type',
-            predictedValue: baseline.type,
-            correctedValue: type,
-            context: baseCtx,
-            transactionId: created.id,
-          });
+        if (baseline.type) {
+          if (baseline.type !== type) {
+            recordPredictionCorrection({
+              source: 'manual_add',
+              field: 'type',
+              predictedValue: baseline.type,
+              correctedValue: type,
+              context: {
+                ...baseCtx,
+                predSignals: vecs?.type?.[baseline.type] ?? null,
+                actualSignals: vecs?.type?.[type] ?? null,
+              },
+              transactionId: created.id,
+            });
+          } else if (type !== 'transfer' && vecs?.type?.[type]) {
+            const otherType = type === 'expense' ? 'income' : 'expense';
+            recordPredictionConfirmation({
+              head: 'type',
+              chosenSignals: vecs.type[type],
+              runnerUpSignals: vecs.type[otherType] ?? null,
+            });
+          }
         }
 
-        if (
-          type !== 'transfer' &&
-          baseline.categoryId &&
-          selectedCategory?.id &&
-          baseline.categoryId !== selectedCategory.id
-        ) {
-          recordPredictionCorrection({
-            source: 'manual_add',
-            field: 'category',
-            predictedValue: baseline.categoryId,
-            correctedValue: selectedCategory.id,
-            context: baseCtx,
-            transactionId: created.id,
-          });
+        if (type !== 'transfer' && baseline.categoryId && selectedCategory?.id) {
+          if (baseline.categoryId !== selectedCategory.id) {
+            recordPredictionCorrection({
+              source: 'manual_add',
+              field: 'category',
+              predictedValue: baseline.categoryId,
+              correctedValue: selectedCategory.id,
+              context: {
+                ...baseCtx,
+                predSignals: vecs?.category?.[baseline.categoryId] ?? null,
+                actualSignals: vecs?.category?.[selectedCategory.id] ?? null,
+              },
+              transactionId: created.id,
+            });
+          } else if (vecs?.category?.[selectedCategory.id]) {
+            recordPredictionConfirmation({
+              head: 'category',
+              chosenSignals: vecs.category[selectedCategory.id],
+              runnerUpSignals: baseline.runnerUpCategoryId
+                ? (vecs.category[baseline.runnerUpCategoryId] ?? null)
+                : null,
+            });
+          }
         }
 
         if (baseline.topAmount !== null && Math.abs(amount - baseline.topAmount) >= 0.01) {

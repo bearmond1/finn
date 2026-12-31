@@ -1,4 +1,4 @@
-import type { TransactionType } from './types';
+import type { Category, PredictionCorrection, TransactionType } from './types';
 import { haversineMeters } from '../utils/geo';
 
 export type TimeBucket = 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';
@@ -26,6 +26,8 @@ export interface ScoringHistoryTxn {
   payee: string | null;
   latitude: number | null;
   longitude: number | null;
+  is_sms_auto?: boolean;
+  sms_merchant?: string | null;
 }
 
 export interface ExplicitRecurringRuleInput {
@@ -91,6 +93,90 @@ const MERCHANT_STOP_WORDS = new Set([
   'geo',
   'the',
 ]);
+
+export const SMS_KEYWORD_RULES: Array<{ pattern: RegExp; targets: string[] }> = [
+  {
+    pattern: /\b(coffee|espresso|caffeine|shavi|lui coffee|early bird|walkers|iveria cafe|cowork cafe|ska)\b/i,
+    targets: ['coffee shops & cafes', 'food & dining'],
+  },
+  {
+    pattern: /\b(goodwill|spar|nikora|carrefour|agrohub|belmarti|clean house|ambari|vake retail|savachro)\b/i,
+    targets: ['groceries', 'food & dining'],
+  },
+  {
+    pattern: /\b(wolt|glovo|khinkali|restaurant|restogrupi|chinese|chika|tamarind|1984)\b/i,
+    targets: ['restaurants & dining out', 'fast food & takeout', 'food & dining'],
+  },
+  {
+    pattern: /\b(yandex|bolt|uber|taxi)\b/i,
+    targets: ['rideshare & taxis', 'transportation'],
+  },
+  {
+    pattern: /\b(tbilisi bus|tbilisi minibus|tbilisi cable car|tbilisi transit|tbilisi metro|metro_tbilisi)\b/i,
+    targets: ['public transit', 'transportation'],
+  },
+  {
+    pattern: /\b(aversi|gpp|gpc|psp|pharm|eurostom|clinic|dental)\b/i,
+    targets: ['pharmacy & medication', 'health & wellness'],
+  },
+  {
+    pattern: /\b(silknet|magticom|cellfie|geocell|google one)\b/i,
+    targets: ['internet & phone', 'internet', 'mobile phone', 'utilities'],
+  },
+  {
+    pattern: /\b(telmico|tbilisi energy|georgian water|tbilservice)\b/i,
+    targets: ['electricity', 'utilities'],
+  },
+  {
+    pattern: /\b(youtube|netflix|spotify|kinoafisha|cavea|botanical|tennis)\b/i,
+    targets: ['entertainment & leisure'],
+  },
+  {
+    pattern: /\b(ozon|temu|iherb|mymarket|alta|gorgia|brico|domino|biblus|roses|openai|barbershop|beauty)\b/i,
+    targets: ['shopping & electronics', 'shopping & goods'],
+  },
+];
+
+export function resolveSmsKeywordCategoryId(
+  type: TransactionType,
+  kind: string,
+  merchant: string | null | undefined,
+  validCategories: Pick<Category, 'id' | 'name'>[]
+): string | null {
+  if (type === 'transfer' || validCategories.length === 0) return null;
+
+  const findByNames = (names: string[]): string | null => {
+    for (const target of names) {
+      const hit = validCategories.find((c) => c.name.trim().toLowerCase() === target);
+      if (hit) return hit.id;
+    }
+    for (const target of names) {
+      const hit = validCategories.find((c) => c.name.trim().toLowerCase().includes(target));
+      if (hit) return hit.id;
+    }
+    return null;
+  };
+
+  if (type === 'income') {
+    if (kind === 'interest_income' || kind.includes('interest')) {
+      return findByNames(['interest & yield', 'investments & dividends']);
+    }
+    if (kind === 'refund' || kind.includes('refund')) {
+      return findByNames(['refunds & reimbursements', 'other income']);
+    }
+    return null;
+  }
+
+  if (merchant) {
+    for (const rule of SMS_KEYWORD_RULES) {
+      if (rule.pattern.test(merchant)) {
+        const hit = findByNames(rule.targets);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
 
 export function recencyWeight(
   txnEpochSec: number,
@@ -394,6 +480,7 @@ export function computeTopAmountPills(opts: {
   dueRecurring: RecurringPatternMatch[];
   nearbyCluster: NearbyScoredTxn[];
   history: ScoringHistoryTxn[];
+  corrections?: PredictionCorrection[];
   accountId: string | null;
   type: TransactionType;
   categoryId: string | null;
@@ -403,6 +490,39 @@ export function computeTopAmountPills(opts: {
   const maxPills = opts.maxPills ?? 5;
   const pills: AmountPill[] = [];
   const seenCents = new Set<number>();
+
+  // Build recency-weighted boost/penalty map from user amount corrections
+  const correctedBoostByCents = new Map<number, number>();
+  if (opts.corrections && opts.corrections.length > 0) {
+    for (const c of opts.corrections) {
+      if (c.source !== 'manual_add' || c.field !== 'amount') continue;
+      let ctxAcc: string | null = null;
+      let ctxType: string | null = null;
+      try {
+        const parsed = c.context_json ? (JSON.parse(c.context_json) as Record<string, unknown>) : null;
+        ctxAcc = typeof parsed?.accountId === 'string' ? parsed.accountId : null;
+        ctxType = typeof parsed?.type === 'string' ? parsed.type : null;
+      } catch {
+        // ignore malformed context
+      }
+      if (opts.accountId && ctxAcc && ctxAcc !== opts.accountId) continue;
+      if (ctxType && ctxType !== opts.type) continue;
+
+      const corrTs = Math.floor(Date.parse(c.created_at) / 1000) || opts.nowEpochSec;
+      const cw = recencyWeight(corrTs, opts.nowEpochSec);
+      const corrAmt = c.corrected_value ? Number(c.corrected_value) : NaN;
+      const predAmt = c.predicted_value ? Number(c.predicted_value) : NaN;
+
+      if (Number.isFinite(corrAmt) && corrAmt > 0) {
+        const cents = Math.round(corrAmt * 100);
+        correctedBoostByCents.set(cents, (correctedBoostByCents.get(cents) || 0) + cw * 1.15);
+      }
+      if (Number.isFinite(predAmt) && predAmt > 0) {
+        const cents = Math.round(predAmt * 100);
+        correctedBoostByCents.set(cents, (correctedBoostByCents.get(cents) || 0) - cw * 0.45);
+      }
+    }
+  }
 
   const pushPill = (pill: AmountPill) => {
     if (pills.length >= maxPills) return;
@@ -451,6 +571,13 @@ export function computeTopAmountPills(opts: {
         buckets.set(cents, { amount: cents / 100, weight: it.weight, count: 1 });
       }
     }
+
+      for (const [cents, entry] of buckets.entries()) {
+        const adj = correctedBoostByCents.get(cents) || 0;
+        if (adj !== 0) {
+          entry.weight = Math.max(0.05, entry.weight + adj);
+        }
+      }
 
     const modes = Array.from(buckets.values())
       .sort((a, b) => b.weight - a.weight || b.count - a.count)

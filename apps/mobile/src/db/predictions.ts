@@ -2,7 +2,10 @@ import { getDatabase } from './sqlite';
 import { Account, Category, TransactionType } from './types';
 import { boundingBoxForRadius, haversineMeters } from '@/utils/geo';
 import { getCurrentDateString, getCurrentTimeString } from '@/utils/datetime';
-import { listRecentPredictionCorrections } from './prediction-telemetry';
+import {
+  getPersonalizedWeightsProfile,
+  listRecentPredictionCorrections,
+} from './prediction-telemetry';
 import {
   predictManualTransactionMath,
   scoreSmsCategoryMath,
@@ -366,15 +369,18 @@ interface RawHistoryRow {
   id: string;
   account_id: string;
   type: TransactionType;
-  amount: number;
+  eff_amount: number;
   category_id: string | null;
   category_name: string | null;
   date: string;
   time: string | null;
   timestamp_unix: number;
   payee: string | null;
-  latitude: number | null;
-  longitude: number | null;
+  eff_lat: number | null;
+  eff_lon: number | null;
+  tags: string | null;
+  sms_status: string | null;
+  sms_merchant: string | null;
 }
 
 interface RawRecurringRow {
@@ -401,17 +407,22 @@ function loadScoringContext(historyLimit = 500): {
        t.id,
        t.account_id,
        t.type,
-       t.amount,
+       COALESCE(t.converted_amount, t.amount) as eff_amount,
        t.category_id,
        c.name as category_name,
        t.date,
        t.time,
        t.timestamp_unix,
        t.payee,
-       t.latitude,
-       t.longitude
+       COALESCE(t.latitude, s.latitude) as eff_lat,
+       COALESCE(t.longitude, s.longitude) as eff_lon,
+       t.tags,
+       s.status as sms_status,
+       s.merchant as sms_merchant
      FROM transactions t
      LEFT JOIN categories c ON t.category_id = c.id
+     LEFT JOIN sms_suggestions s
+       ON s.transaction_id = t.id AND s.status IN ('accepted', 'matched_existing')
      WHERE t.is_deleted = 0
      ORDER BY t.timestamp_unix DESC
      LIMIT ?;`,
@@ -422,15 +433,17 @@ function loadScoringContext(historyLimit = 500): {
     id: String(r.id),
     account_id: String(r.account_id),
     type: r.type,
-    amount: Number(r.amount),
+    amount: Number(r.eff_amount),
     category_id: r.category_id ? String(r.category_id) : null,
     category_name: r.category_name ? String(r.category_name) : null,
     date: String(r.date),
     time: r.time ? String(r.time) : null,
     timestamp_unix: Number(r.timestamp_unix),
     payee: r.payee ? String(r.payee) : null,
-    latitude: r.latitude != null ? Number(r.latitude) : null,
-    longitude: r.longitude != null ? Number(r.longitude) : null,
+    latitude: r.eff_lat != null ? Number(r.eff_lat) : null,
+    longitude: r.eff_lon != null ? Number(r.eff_lon) : null,
+    is_sms_auto: r.sms_status === 'accepted' || Boolean(r.tags && r.tags.includes('"sms"')),
+    sms_merchant: r.sms_merchant ? String(r.sms_merchant) : null,
   }));
 
   const recRows = db.getAllSync<RawRecurringRow>(
@@ -465,11 +478,13 @@ export function predictManualTransaction(opts: {
   lockedAccountId?: string | null;
   lockedType?: TransactionType | null;
   typedAmount?: number | null;
+  typedPayee?: string | null;
   dateYmd?: string;
   timeStr?: string;
 }): ManualPredictionResult {
   const { history, explicitRecurring } = loadScoringContext(500);
   const corrections = listRecentPredictionCorrections(300);
+  const profile = getPersonalizedWeightsProfile();
   const nowDateYmd = opts.dateYmd || getCurrentDateString();
   const nowTimeStr = opts.timeStr || getCurrentTimeString();
   const nowEpochSec = Math.floor(Date.now() / 1000);
@@ -489,6 +504,10 @@ export function predictManualTransaction(opts: {
     lockedAccountId: opts.lockedAccountId,
     lockedType: opts.lockedType,
     typedAmount: opts.typedAmount,
+    typedPayee: opts.typedPayee,
+    weights: profile.manual,
+    accountRecencyScale: profile.accountRecencyScale,
+    accountBias: profile.accountBias,
   });
 }
 
@@ -508,11 +527,13 @@ export function scoreSmsCategory(opts: {
 }): SmsCategoryScoringResult {
   const { history, explicitRecurring } = loadScoringContext(600);
   const corrections = listRecentPredictionCorrections(300);
+  const profile = getPersonalizedWeightsProfile();
 
   return scoreSmsCategoryMath({
     ...opts,
     history,
     explicitRecurring,
     corrections,
+    weights: profile.smsCategory,
   });
 }

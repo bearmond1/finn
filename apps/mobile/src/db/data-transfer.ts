@@ -1,5 +1,6 @@
 import { listAccounts } from './accounts';
 import { buildCategoryPathMap, isIncomeCategory } from './category-tree';
+import { invalidatePersonalizedWeightsCache } from './prediction-telemetry';
 import {
   buildNormalizedImportPlan,
   EXPORT_SCHEMA_VERSION,
@@ -686,6 +687,7 @@ function buildPlanFromCurrentDb(rawText: string, mode: ImportMode): NormalizedIm
 
 export function previewImportText(rawText: string, mode: ImportMode): ImportPreview {
   const plan = buildPlanFromCurrentDb(rawText, mode);
+  invalidatePersonalizedWeightsCache();
   return {
     format: plan.format,
     mode,
@@ -1352,6 +1354,7 @@ export function importTransactionsFromText(
     }
   });
 
+  invalidatePersonalizedWeightsCache();
   return {
     format: plan.format,
     mode,
@@ -1643,6 +1646,7 @@ export function rollbackToBackupCheckpoint(backupId: string): RollbackResult {
     }
   });
 
+  invalidatePersonalizedWeightsCache();
   const activeTxnRestored = transactions.filter((t) => !t.is_deleted).length;
   return {
     checkpointId: row.id,

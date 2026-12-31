@@ -11,8 +11,11 @@ import { filterCategoriesByType, getDefaultCategory, listCategoriesRaw } from '.
 import { getAccount } from './accounts';
 import { createTransaction, deleteTransaction } from './transactions';
 import { scoreSmsCategory } from './predictions';
+import { resolveSmsKeywordCategoryId } from './prediction-features';
 import {
+  invalidatePersonalizedWeightsCache,
   linkSmsCorrectionTransaction,
+  recordPredictionConfirmation,
   upsertSmsCategoryCorrection,
 } from './prediction-telemetry';
 import { getCurrentDateString, getCurrentTimeString } from '@/utils/datetime';
@@ -233,49 +236,6 @@ export function getAccountSmsStatusMap(accountId: string): Map<string, SmsSugges
   return map;
 }
 
-const KEYWORD_RULES: Array<{ pattern: RegExp; targets: string[] }> = [
-  {
-    pattern: /\b(coffee|espresso|caffeine|shavi|lui coffee|early bird|walkers|iveria cafe|cowork cafe|ska)\b/i,
-    targets: ['coffee shops & cafes', 'food & dining'],
-  },
-  {
-    pattern: /\b(goodwill|spar|nikora|carrefour|agrohub|belmarti|clean house|ambari|vake retail|savachro)\b/i,
-    targets: ['groceries', 'food & dining'],
-  },
-  {
-    pattern: /\b(wolt|glovo|khinkali|restaurant|restogrupi|chinese|chika|tamarind|1984)\b/i,
-    targets: ['restaurants & dining out', 'fast food & takeout', 'food & dining'],
-  },
-  {
-    pattern: /\b(yandex|bolt|uber|taxi)\b/i,
-    targets: ['rideshare & taxis', 'transportation'],
-  },
-  {
-    pattern: /\b(tbilisi bus|tbilisi minibus|tbilisi cable car|tbilisi transit|tbilisi metro|metro_tbilisi)\b/i,
-    targets: ['public transit', 'transportation'],
-  },
-  {
-    pattern: /\b(aversi|gpp|gpc|psp|pharm|eurostom|clinic|dental)\b/i,
-    targets: ['pharmacy & medication', 'health & wellness'],
-  },
-  {
-    pattern: /\b(silknet|magticom|cellfie|geocell|google one)\b/i,
-    targets: ['internet & phone', 'internet', 'mobile phone', 'utilities'],
-  },
-  {
-    pattern: /\b(telmico|tbilisi energy|georgian water|tbilservice)\b/i,
-    targets: ['electricity', 'utilities'],
-  },
-  {
-    pattern: /\b(youtube|netflix|spotify|kinoafisha|cavea|botanical|tennis)\b/i,
-    targets: ['entertainment & leisure'],
-  },
-  {
-    pattern: /\b(ozon|temu|iherb|mymarket|alta|gorgia|brico|domino|biblus|roses|openai|barbershop|beauty)\b/i,
-    targets: ['shopping & electronics', 'shopping & goods'],
-  },
-];
-
 export interface SmsCategoryGuessContext {
   date?: string;
   time?: string;
@@ -296,35 +256,7 @@ export function guessCategoryForSms(
   if (type === 'transfer') return null;
   const allCats = cachedCategories ?? listCategoriesRaw(false);
   const validCats = filterCategoriesByType(allCats, type);
-
-  const findByNames = (names: string[]): Category | undefined => {
-    for (const target of names) {
-      const hit = validCats.find((c) => c.name.trim().toLowerCase() === target);
-      if (hit) return hit;
-    }
-    for (const target of names) {
-      const hit = validCats.find((c) => c.name.trim().toLowerCase().includes(target));
-      if (hit) return hit;
-    }
-    return undefined;
-  };
-
-  // Resolve keyword / bank event-kind prior for SMS scoring pipeline
-  let keywordCategoryId: string | null = null;
-  if (type === 'income') {
-    if (kind === 'interest_income') {
-      keywordCategoryId = findByNames(['interest & yield', 'investments & dividends'])?.id ?? null;
-    } else if (kind === 'refund') {
-      keywordCategoryId = findByNames(['refunds & reimbursements', 'other income'])?.id ?? null;
-    }
-  } else if (merchant) {
-    for (const rule of KEYWORD_RULES) {
-      if (rule.pattern.test(merchant)) {
-        keywordCategoryId = findByNames(rule.targets)?.id ?? null;
-        if (keywordCategoryId) break;
-      }
-    }
-  }
+  const keywordCategoryId = resolveSmsKeywordCategoryId(type, kind, merchant, validCats);
 
   const scored = scoreSmsCategory({
     accountId,
@@ -430,6 +362,9 @@ export function upsertSmsSuggestion(data: UpsertSmsSuggestionInput): string | nu
       now,
     ]
   );
+  if (result.changes > 0 && status === 'matched_existing') {
+    invalidatePersonalizedWeightsCache();
+  }
   return result.changes > 0 ? id : null;
 }
 
@@ -469,6 +404,7 @@ export function linkSmsSuggestionToExisting(suggestionId: string): void {
       [new Date().toISOString(), suggestionId]
     );
   });
+  invalidatePersonalizedWeightsCache();
 }
 
 export function markSmsReversed(
@@ -523,11 +459,18 @@ export function updateSmsSuggestionCategory(id: string, categoryId: string): voi
       type: TransactionType;
       amount: number;
       merchant: string | null;
+      rule_id: string;
+      date: string;
+      time: string;
+      sms_date_ms: number;
       category_id: string | null;
       predicted_category_id: string | null;
       latitude: number | null;
+      longitude: number | null;
     }>(
-      'SELECT account_id, type, amount, merchant, category_id, predicted_category_id, latitude FROM sms_suggestions WHERE id = ?;',
+      `SELECT account_id, type, amount, merchant, rule_id, date, time, sms_date_ms,
+              category_id, predicted_category_id, latitude, longitude
+       FROM sms_suggestions WHERE id = ?;`,
       [id]
     );
 
@@ -538,6 +481,44 @@ export function updateSmsSuggestionCategory(id: string, categoryId: string): voi
 
     if (existing) {
       const originalPredicted = existing.predicted_category_id ?? existing.category_id;
+      let predSignals: Record<string, number> | null = null;
+      let actualSignals: Record<string, number> | null = null;
+      let reason: string | null = null;
+
+      if (originalPredicted && originalPredicted !== categoryId) {
+        const allCats = listCategoriesRaw(false);
+        const validCats = filterCategoriesByType(allCats, existing.type);
+        const ruleLower = String(existing.rule_id || '').toLowerCase();
+        const inferredKind = ruleLower.includes('interest')
+          ? 'interest_income'
+          : ruleLower.includes('refund')
+            ? 'refund'
+            : 'card_payment';
+        const kwCatId = resolveSmsKeywordCategoryId(
+          existing.type,
+          inferredKind,
+          existing.merchant,
+          validCats
+        );
+        const scored = scoreSmsCategory({
+          accountId: existing.account_id,
+          type: existing.type,
+          amount: Number(existing.amount),
+          merchant: existing.merchant,
+          kind: inferredKind,
+          dateYmd: existing.date,
+          timeStr: existing.time,
+          smsEpochSec: Math.floor(Number(existing.sms_date_ms || Date.now()) / 1000),
+          latitude: existing.latitude != null ? Number(existing.latitude) : null,
+          longitude: existing.longitude != null ? Number(existing.longitude) : null,
+          categories: allCats,
+          keywordCategoryId: kwCatId,
+        });
+        reason = scored.reason;
+        predSignals = scored.signalVectors?.[originalPredicted] ?? null;
+        actualSignals = scored.signalVectors?.[categoryId] ?? null;
+      }
+
       upsertSmsCategoryCorrection({
         smsSuggestionId: id,
         predictedCategoryId: originalPredicted,
@@ -548,6 +529,9 @@ export function updateSmsSuggestionCategory(id: string, categoryId: string): voi
           amount: Number(existing.amount),
           merchant: existing.merchant,
           hasLocation: existing.latitude != null,
+          reason,
+          predSignals,
+          actualSignals,
         },
       });
     }
@@ -569,6 +553,9 @@ export function acceptSmsSuggestion(id: string): Transaction {
       original_amount: number | null;
       original_currency: string | null;
       category_id: string | null;
+      predicted_category_id: string | null;
+      rule_id: string;
+      sms_date_ms: number;
       date: string;
       time: string;
       merchant: string | null;
@@ -614,6 +601,56 @@ export function acceptSmsSuggestion(id: string): Transaction {
       [txn.id, new Date().toISOString(), id]
     );
     linkSmsCorrectionTransaction(id, txn.id);
+
+    if (
+      row.type !== 'transfer' &&
+      row.predicted_category_id &&
+      row.category_id &&
+      row.predicted_category_id === row.category_id
+    ) {
+      const allCats = listCategoriesRaw(false);
+      const validCats = filterCategoriesByType(allCats, row.type);
+      const ruleLower = String(row.rule_id || '').toLowerCase();
+      const inferredKind = ruleLower.includes('interest')
+        ? 'interest_income'
+        : ruleLower.includes('refund')
+          ? 'refund'
+          : 'card_payment';
+      const kwCatId = resolveSmsKeywordCategoryId(row.type, inferredKind, row.merchant, validCats);
+      const scored = scoreSmsCategory({
+        accountId: row.account_id,
+        type: row.type,
+        amount: Number(row.amount),
+        merchant: row.merchant,
+        kind: inferredKind,
+        dateYmd: row.date,
+        timeStr: row.time,
+        smsEpochSec: Math.floor(Number(row.sms_date_ms || Date.now()) / 1000),
+        latitude: row.latitude != null ? Number(row.latitude) : null,
+        longitude: row.longitude != null ? Number(row.longitude) : null,
+        categories: allCats,
+        keywordCategoryId: kwCatId,
+      });
+      const vecs = scored.signalVectors || {};
+      const chosenVec = vecs[row.category_id];
+      let runnerUpVec: Record<string, number> | null = null;
+      let bestOtherSum = -1;
+      for (const [cid, vec] of Object.entries(vecs)) {
+        if (cid === row.category_id) continue;
+        const s = Object.values(vec).reduce((acc, v) => acc + v, 0);
+        if (s > bestOtherSum) {
+          bestOtherSum = s;
+          runnerUpVec = vec;
+        }
+      }
+      recordPredictionConfirmation({
+        head: 'sms',
+        chosenSignals: chosenVec ?? null,
+        runnerUpSignals: runnerUpVec,
+      });
+    } else {
+      invalidatePersonalizedWeightsCache();
+    }
   });
 
   return txn;

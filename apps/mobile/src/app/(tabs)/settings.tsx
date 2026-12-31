@@ -18,14 +18,18 @@ import { CurrencyPickerModal } from '@/components/currency-picker-modal';
 import { CloudSyncCards } from '@/components/settings/cloud-sync-cards';
 import { DataTransferCard } from '@/components/settings/data-transfer-card';
 import { CURRENCY_BY_CODE } from '@/constants/currencies';
+import { Palette, Radii } from '@/constants/theme';
 import {
   getBaseCurrency,
+  getPersonalizedWeightsProfile,
   getPredictionCorrectionStats,
   getSavedBaseCurrency,
   isLocationGuessEnabled,
   listAccounts,
+  resetPersonalizedWeights,
   setBaseCurrency,
   setLocationGuessEnabled,
+  type PersonalizedWeightsProfile,
   type PredictionCorrectionStats,
 } from '@/db/repo';
 import type { SyncMeta } from '@/db/types';
@@ -56,6 +60,7 @@ export default function SettingsScreen() {
   const [fxUpdatedAt, setFxUpdatedAt] = useState<number | null>(null);
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [correctionStats, setCorrectionStats] = useState<PredictionCorrectionStats | null>(null);
+  const [weightsProfile, setWeightsProfile] = useState<PersonalizedWeightsProfile | null>(null);
   const [transferRefreshKey, setTransferRefreshKey] = useState(0);
 
   const loadAll = useCallback(() => {
@@ -74,6 +79,7 @@ export default function SettingsScreen() {
     const cached = getCachedOrFallbackRates(currentBase);
     setFxUpdatedAt(cached.updatedAt);
     setCorrectionStats(getPredictionCorrectionStats());
+    setWeightsProfile(getPersonalizedWeightsProfile());
     setTransferRefreshKey((k) => k + 1);
   }, []);
 
@@ -142,7 +148,36 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleResetWeights = () => {
+    Alert.alert(
+      'Reset Personalized Weights?',
+      'Clear logged prediction corrections and reset learned signal multipliers back to baseline? Transaction and SMS history will remain untouched.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: () => {
+            const fresh = resetPersonalizedWeights();
+            setWeightsProfile(fresh);
+            setCorrectionStats(getPredictionCorrectionStats());
+            showToast({
+              message: 'Prediction weights reset to baseline',
+              tone: 'success',
+            });
+          },
+        },
+      ]
+    );
+  };
+
   const baseInfo = CURRENCY_BY_CODE[baseCurrency];
+  const smsSignalsCount =
+    (weightsProfile?.sampleCounts.smsConfirmations || 0) +
+    (weightsProfile?.sampleCounts.smsMatched || 0);
+  const hasLearnedOverrides =
+    Boolean(correctionStats && correctionStats.total > 0) ||
+    Boolean(weightsProfile && weightsProfile.sampleCounts.manualConfirmations > 0);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -256,13 +291,32 @@ export default function SettingsScreen() {
 
             <View style={styles.bgLocRow}>
               <View style={styles.toggleTextCol}>
-                <Text style={styles.bgLocTitle}>Prediction Corrections Logged</Text>
+                <Text style={styles.bgLocTitle}>Personalized Prediction Weights</Text>
                 <Text style={styles.toggleSubtitle}>
-                  {correctionStats && correctionStats.total > 0
-                    ? `${correctionStats.total} total (Manual: ${correctionStats.bySource.manual_add} • SMS: ${correctionStats.bySource.sms_suggestion}) — Acc: ${correctionStats.byField.account}, Type: ${correctionStats.byField.type}, Cat: ${correctionStats.byField.category}, Amt: ${correctionStats.byField.amount}`
-                    : 'No corrections recorded yet — overrides to auto-suggested values are tracked locally to improve future predictions.'}
+                  {correctionStats && (correctionStats.total > 0 || smsSignalsCount > 0)
+                    ? `${correctionStats.total} edits (Manual: ${correctionStats.bySource.manual_add} • SMS: ${correctionStats.bySource.sms_suggestion}) • ${smsSignalsCount} SMS ground-truth signals`
+                    : 'Adapts model weights automatically from your manual/SMS edits and bound SMS history.'}
                 </Text>
+                {weightsProfile && weightsProfile.summaryBadges.length > 0 ? (
+                  <View style={styles.weightBadgesRow}>
+                    {weightsProfile.summaryBadges.map((badge) => (
+                      <View key={badge} style={styles.weightBadge}>
+                        <Text style={styles.weightBadgeText}>{badge}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </View>
+              {hasLearnedOverrides ? (
+                <Pressable
+                  style={styles.resetWeightsBtn}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset personalized prediction weights"
+                  onPress={handleResetWeights}>
+                  <Text style={styles.resetWeightsText}>Reset</Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
 
@@ -446,5 +500,33 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  weightBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  weightBadge: {
+    backgroundColor: Palette.primarySoft,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: Radii.sm,
+  },
+  weightBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Palette.primary,
+  },
+  resetWeightsBtn: {
+    backgroundColor: Palette.surfaceSubtle,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: Radii.md,
+  },
+  resetWeightsText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Palette.textSecondary,
   },
 });

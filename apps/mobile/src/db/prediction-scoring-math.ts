@@ -16,43 +16,23 @@ import {
   type ScoringHistoryTxn,
 } from './prediction-features';
 
-export const MANUAL_WEIGHTS = {
-  account: {
-    recency: 1.0,
-    location: 2.4,
-    time: 0.6,
-    calendar: 0.45,
-    recurring: 2.2,
-  },
-  type: {
-    recency: 1.0,
-    location: 2.0,
-    time: 0.5,
-    calendar: 0.7,
-    recurring: 2.2,
-    amount: 2.6,
-  },
-  category: {
-    recency: 1.0,
-    location: 2.6,
-    time: 0.9,
-    calendar: 0.6,
-    recurring: 2.5,
-    amount: 3.2,
-    correction: 0.6,
-  },
-} as const;
+import {
+  DEFAULT_MANUAL_WEIGHTS,
+  DEFAULT_SMS_CATEGORY_WEIGHTS,
+  type ManualWeightSet,
+  type SmsCategoryWeightSet,
+} from './prediction-weights-math';
 
-export const SMS_CATEGORY_WEIGHTS = {
-  exactPayee: 4.0,
-  fuzzyMerchant: 2.2,
-  correctionMemory: 3.6,
-  keywordRule: 2.0,
-  location: 1.8,
-  amount: 1.6,
-  recurring: 2.2,
-  timeCalendar: 0.7,
-} as const;
+export const MANUAL_WEIGHTS = DEFAULT_MANUAL_WEIGHTS;
+export const SMS_CATEGORY_WEIGHTS = DEFAULT_SMS_CATEGORY_WEIGHTS;
+
+export type SignalVector = Record<string, number>;
+
+export interface ManualSignalVectors {
+  account: Record<string, SignalVector>;
+  type: Record<string, SignalVector>;
+  category: Record<string, SignalVector>;
+}
 
 export interface ManualPredictionInput {
   accounts: Account[];
@@ -69,6 +49,10 @@ export interface ManualPredictionInput {
   lockedAccountId?: string | null;
   lockedType?: TransactionType | null;
   typedAmount?: number | null;
+  typedPayee?: string | null;
+  weights?: ManualWeightSet;
+  accountRecencyScale?: Record<string, number>;
+  accountBias?: Record<string, number>;
 }
 
 export interface ManualPredictionResult {
@@ -81,6 +65,7 @@ export interface ManualPredictionResult {
   calendar: CalendarFeatures;
   dueRecurring: RecurringPatternMatch[];
   nearbyCount: number;
+  signalVectors?: ManualSignalVectors;
 }
 
 export interface SmsCategoryScoringInput {
@@ -99,12 +84,14 @@ export interface SmsCategoryScoringInput {
   explicitRecurring: ExplicitRecurringRuleInput[];
   corrections: PredictionCorrection[];
   keywordCategoryId?: string | null;
+  weights?: SmsCategoryWeightSet;
 }
 
 export interface SmsCategoryScoringResult {
   categoryId: string | null;
   score: number;
   reason: string | null;
+  signalVectors?: Record<string, SignalVector>;
 }
 
 function filterValidCategoriesForType(
@@ -177,6 +164,13 @@ export function predictManualTransactionMath(
     input.nowDateYmd
   );
 
+  const activeWeights = input.weights ?? DEFAULT_MANUAL_WEIGHTS;
+  const signalVectors: ManualSignalVectors = {
+    account: {},
+    type: {},
+    category: {},
+  };
+
   // Precompute calendar features per historical txn
   const histWithCal = input.history.map((txn) => ({
     txn,
@@ -198,14 +192,21 @@ export function predictManualTransactionMath(
     const accCal = new Map<string, number>();
     const accLoc = new Map<string, number>();
     const accRec = new Map<string, number>();
+    const accCorr = new Map<string, number>();
 
     for (const { txn, w, cal } of histWithCal) {
       if (!activeAccIds.has(txn.account_id)) continue;
-      addScore(accRecency, txn.account_id, w);
-      if (cal.timeBucket === nowCal.timeBucket) addScore(accTime, txn.account_id, w * 0.65);
-      if (cal.dayOfWeek === nowCal.dayOfWeek) addScore(accTime, txn.account_id, w * 0.35);
-      if (cal.isWeekend === nowCal.isWeekend) addScore(accCal, txn.account_id, w * 0.45);
-      if (cal.isPaydayWindow === nowCal.isPaydayWindow) addScore(accCal, txn.account_id, w * 0.55);
+      const smsScale = txn.is_sms_auto
+        ? (input.accountRecencyScale?.[txn.account_id] ?? 1.0)
+        : 1.0;
+      const scaledW = w * smsScale;
+      addScore(accRecency, txn.account_id, scaledW);
+      if (cal.timeBucket === nowCal.timeBucket) addScore(accTime, txn.account_id, scaledW * 0.65);
+      if (cal.dayOfWeek === nowCal.dayOfWeek) addScore(accTime, txn.account_id, scaledW * 0.35);
+      if (cal.isWeekend === nowCal.isWeekend) addScore(accCal, txn.account_id, scaledW * 0.45);
+      if (cal.isPaydayWindow === nowCal.isPaydayWindow) {
+        addScore(accCal, txn.account_id, scaledW * 0.55);
+      }
     }
 
     for (const n of activeNearby) {
@@ -220,6 +221,23 @@ export function predictManualTransactionMath(
       if (r.confidence > prev) accRec.set(r.accountId, r.confidence);
     }
 
+    for (const corr of input.corrections) {
+      if (corr.source !== 'manual_add' || corr.field !== 'account') continue;
+      const ctx = parseCorrectionContext(corr.context_json);
+      let ctxMatch = 0.3;
+      if (ctx.timeBucket === nowCal.timeBucket) ctxMatch += 0.35;
+      if (Boolean(ctx.isWeekend) === nowCal.isWeekend) ctxMatch += 0.2;
+      if (Boolean(ctx.hasLocation) === (activeNearby.length > 0)) ctxMatch += 0.15;
+      const corrTs = Math.floor(Date.parse(corr.created_at) / 1000) || input.nowEpochSec;
+      const cw = recencyWeight(corrTs, input.nowEpochSec) * ctxMatch;
+      if (corr.corrected_value && activeAccIds.has(corr.corrected_value)) {
+        addScore(accCorr, corr.corrected_value, cw);
+      }
+      if (corr.predicted_value && activeAccIds.has(corr.predicted_value)) {
+        addScore(accCorr, corr.predicted_value, -cw * 0.6);
+      }
+    }
+
     const nRecency = normalizeMap(accRecency);
     const nTime = normalizeMap(accTime);
     const nCal = normalizeMap(accCal);
@@ -227,15 +245,31 @@ export function predictManualTransactionMath(
 
     let bestAccId: string | null = null;
     let bestAccScore = -1;
-    const W = MANUAL_WEIGHTS.account;
+    const W = activeWeights.account;
 
     for (const acc of activeAccounts) {
+      const fRecency = nRecency.get(acc.id) || 0;
+      const fLoc = nLoc.get(acc.id) || 0;
+      const fTime = nTime.get(acc.id) || 0;
+      const fCal = nCal.get(acc.id) || 0;
+      const fRec = accRec.get(acc.id) || 0;
+      signalVectors.account[acc.id] = {
+        recency: fRecency,
+        location: fLoc,
+        time: fTime,
+        calendar: fCal,
+        recurring: fRec,
+      };
+      const corrBonus = Math.max(-0.9, Math.min(0.9, (accCorr.get(acc.id) || 0) * 0.55));
+      const biasBonus = input.accountBias?.[acc.id] ?? 0;
       const score =
-        W.recency * (nRecency.get(acc.id) || 0) +
-        W.location * (nLoc.get(acc.id) || 0) +
-        W.time * (nTime.get(acc.id) || 0) +
-        W.calendar * (nCal.get(acc.id) || 0) +
-        W.recurring * (accRec.get(acc.id) || 0);
+        W.recency * fRecency +
+        W.location * fLoc +
+        W.time * fTime +
+        W.calendar * fCal +
+        W.recurring * fRec +
+        corrBonus +
+        biasBonus;
       if (score > bestAccScore) {
         bestAccScore = score;
         bestAccId = acc.id;
@@ -257,6 +291,7 @@ export function predictManualTransactionMath(
     const tLoc = new Map<string, number>();
     const tAmt = new Map<string, number>();
     const tRec = new Map<string, number>();
+    const tCorr = new Map<string, number>();
 
     for (const { txn, w, cal } of histWithCal) {
       if (txn.account_id !== resolvedAccountId) continue;
@@ -289,28 +324,61 @@ export function predictManualTransactionMath(
       if (r.confidence > prev) tRec.set(r.type, r.confidence);
     }
 
+    for (const corr of input.corrections) {
+      if (corr.source !== 'manual_add' || corr.field !== 'type') continue;
+      const ctx = parseCorrectionContext(corr.context_json);
+      if (ctx.accountId && ctx.accountId !== resolvedAccountId) continue;
+      let ctxMatch = 0.25;
+      if (Boolean(ctx.isPaydayWindow) === nowCal.isPaydayWindow) ctxMatch += 0.4;
+      if (ctx.timeBucket === nowCal.timeBucket) ctxMatch += 0.35;
+      const corrTs = Math.floor(Date.parse(corr.created_at) / 1000) || input.nowEpochSec;
+      const cw = recencyWeight(corrTs, input.nowEpochSec) * ctxMatch;
+      if (corr.corrected_value === 'expense' || corr.corrected_value === 'income') {
+        addScore(tCorr, corr.corrected_value, cw);
+      }
+      if (corr.predicted_value === 'expense' || corr.predicted_value === 'income') {
+        addScore(tCorr, corr.predicted_value, -cw * 0.5);
+      }
+    }
+
     const nRecency = normalizeMap(tRecency);
     const nTime = normalizeMap(tTime);
     const nCal = normalizeMap(tCal);
     const nLoc = normalizeMap(tLoc);
     const nAmt = normalizeMap(tAmt);
-    const W = MANUAL_WEIGHTS.type;
+    const W = activeWeights.type;
+
+    for (const candidateType of ['expense', 'income'] as const) {
+      signalVectors.type[candidateType] = {
+        recency: nRecency.get(candidateType) || 0,
+        location: nLoc.get(candidateType) || 0,
+        time: nTime.get(candidateType) || 0,
+        calendar: nCal.get(candidateType) || 0,
+        recurring: tRec.get(candidateType) || 0,
+        amount: nAmt.get(candidateType) || 0,
+      };
+    }
+
+    const expVec = signalVectors.type.expense;
+    const incVec = signalVectors.type.income;
 
     const expScore =
-      W.recency * (nRecency.get('expense') || 0) +
-      W.location * (nLoc.get('expense') || 0) +
-      W.time * (nTime.get('expense') || 0) +
-      W.calendar * (nCal.get('expense') || 0) +
-      W.recurring * (tRec.get('expense') || 0) +
-      W.amount * (nAmt.get('expense') || 0);
+      W.recency * expVec.recency +
+      W.location * expVec.location +
+      W.time * expVec.time +
+      W.calendar * expVec.calendar +
+      W.recurring * expVec.recurring +
+      W.amount * expVec.amount +
+      Math.max(-0.8, Math.min(0.8, (tCorr.get('expense') || 0) * 0.6));
 
     const incScore =
-      W.recency * (nRecency.get('income') || 0) +
-      W.location * (nLoc.get('income') || 0) +
-      W.time * (nTime.get('income') || 0) +
-      W.calendar * (nCal.get('income') || 0) +
-      W.recurring * (tRec.get('income') || 0) +
-      W.amount * (nAmt.get('income') || 0);
+      W.recency * incVec.recency +
+      W.location * incVec.location +
+      W.time * incVec.time +
+      W.calendar * incVec.calendar +
+      W.recurring * incVec.recurring +
+      W.amount * incVec.amount +
+      Math.max(-0.8, Math.min(0.8, (tCorr.get('income') || 0) * 0.6));
 
     resolvedType = incScore > expScore && incScore > 0 ? 'income' : 'expense';
   }
@@ -325,6 +393,7 @@ export function predictManualTransactionMath(
   if (resolvedType !== 'transfer') {
     const validCats = filterValidCategoriesForType(input.categories, resolvedType);
     const validIds = new Set(validCats.map((c) => c.id));
+    const normTypedPayee = input.typedPayee ? input.typedPayee.trim().toLowerCase() : '';
 
     const cRecency = new Map<string, number>();
     const cTime = new Map<string, number>();
@@ -332,6 +401,7 @@ export function predictManualTransactionMath(
     const cLoc = new Map<string, number>();
     const cAmt = new Map<string, number>();
     const cRec = new Map<string, number>();
+    const cPayee = new Map<string, number>();
     const cCorr = new Map<string, number>();
 
     for (const { txn, w, cal } of histWithCal) {
@@ -348,6 +418,26 @@ export function predictManualTransactionMath(
       if (input.typedAmount != null && (!resolvedAccountId || txn.account_id === resolvedAccountId)) {
         const prox = amountProximityScore(txn.amount, input.typedAmount);
         if (prox > 0) addScore(cAmt, txn.category_id, w * prox);
+      }
+
+      if (normTypedPayee) {
+        const candidates = [txn.payee, txn.sms_merchant]
+          .filter((s): s is string => Boolean(s && s.trim()))
+          .map((s) => s.trim().toLowerCase());
+        let bestPayeeSim = 0;
+        for (const cand of candidates) {
+          if (cand === normTypedPayee) {
+            bestPayeeSim = 1.0;
+            break;
+          }
+          const ov = merchantTokenOverlap(normTypedPayee, cand);
+          if (ov >= 0.5 && ov * 0.7 > bestPayeeSim) {
+            bestPayeeSim = ov * 0.7;
+          }
+        }
+        if (bestPayeeSim > 0) {
+          addScore(cPayee, txn.category_id, w * bestPayeeSim);
+        }
       }
     }
 
@@ -367,24 +457,65 @@ export function predictManualTransactionMath(
       if (r.confidence > prev) cRec.set(r.categoryId, r.confidence);
     }
 
-    // Light feedback from recent manual category corrections in same account + timeBucket/amount
+    // Contextual feedback from BOTH manual_add AND sms_suggestion category corrections
     for (const corr of input.corrections) {
-      if (corr.source !== 'manual_add' || corr.field !== 'category') continue;
+      if (corr.field !== 'category') continue;
       const ctx = parseCorrectionContext(corr.context_json);
-      if (resolvedAccountId && ctx.accountId && ctx.accountId !== resolvedAccountId) continue;
+      const corrMerch = typeof ctx.merchant === 'string' ? ctx.merchant.trim().toLowerCase() : '';
+
+      let merchSim = 0;
+      if (normTypedPayee && corrMerch) {
+        merchSim =
+          corrMerch === normTypedPayee ? 1.0 : merchantTokenOverlap(normTypedPayee, corrMerch);
+        if (merchSim < 0.5) merchSim = 0;
+      }
+
+      if (corr.source === 'sms_suggestion') {
+        // Cross-apply SMS category corrections when payee matches or exact amount on same account matches
+        const sameSmsAmt =
+          input.typedAmount != null &&
+          resolvedAccountId &&
+          ctx.accountId === resolvedAccountId &&
+          typeof ctx.amount === 'number' &&
+          Math.abs(ctx.amount - input.typedAmount) < 0.01;
+        if (merchSim <= 0 && !sameSmsAmt) continue;
+        const corrTs = Math.floor(Date.parse(corr.created_at) / 1000) || input.nowEpochSec;
+        const cw = recencyWeight(corrTs, input.nowEpochSec) * (merchSim > 0 ? merchSim * 1.1 : 0.6);
+        if (corr.corrected_value && validIds.has(corr.corrected_value)) {
+          addScore(cCorr, corr.corrected_value, cw);
+        }
+        if (corr.predicted_value && validIds.has(corr.predicted_value)) {
+          addScore(cCorr, corr.predicted_value, -cw * 0.5);
+        }
+        continue;
+      }
+
+      if (corr.source !== 'manual_add') continue;
+      if (resolvedAccountId && ctx.accountId && ctx.accountId !== resolvedAccountId && merchSim <= 0) {
+        continue;
+      }
       const sameBucket = ctx.timeBucket === nowCal.timeBucket;
       const sameAmt =
         input.typedAmount != null &&
         typeof ctx.amount === 'number' &&
         Math.abs(ctx.amount - input.typedAmount) < 0.01;
-      if (!sameBucket && !sameAmt) continue;
+      const sameLoc = Boolean(ctx.hasLocation) && activeNearby.length > 0;
+      if (!sameBucket && !sameAmt && !sameLoc && merchSim <= 0) continue;
+
+      let matchStrength = 0;
+      if (merchSim > 0) matchStrength += merchSim * 1.15;
+      if (sameAmt) matchStrength += 1.0;
+      if (sameLoc) matchStrength += 0.5;
+      if (sameBucket) matchStrength += 0.45;
+      if (Boolean(ctx.isWeekend) === nowCal.isWeekend) matchStrength += 0.15;
+
       const corrTs = Math.floor(Date.parse(corr.created_at) / 1000) || input.nowEpochSec;
-      const cw = recencyWeight(corrTs, input.nowEpochSec) * (sameAmt ? 1.0 : 0.45);
+      const cw = recencyWeight(corrTs, input.nowEpochSec) * Math.min(1.5, matchStrength);
       if (corr.corrected_value && validIds.has(corr.corrected_value)) {
         addScore(cCorr, corr.corrected_value, cw);
       }
       if (corr.predicted_value && validIds.has(corr.predicted_value)) {
-        addScore(cCorr, corr.predicted_value, -cw * 0.5);
+        addScore(cCorr, corr.predicted_value, -cw * 0.55);
       }
     }
 
@@ -393,21 +524,43 @@ export function predictManualTransactionMath(
     const nCal = normalizeMap(cCal);
     const nLoc = normalizeMap(cLoc);
     const nAmt = normalizeMap(cAmt);
-    const W = MANUAL_WEIGHTS.category;
+    const nPayee = normalizeMap(cPayee);
+    const W = activeWeights.category;
 
     const scoredCats = validCats.map((cat) => {
-      const sRecency = W.recency * (nRecency.get(cat.id) || 0);
-      const sLoc = W.location * (nLoc.get(cat.id) || 0);
-      const sTime = W.time * (nTime.get(cat.id) || 0);
-      const sCal = W.calendar * (nCal.get(cat.id) || 0);
-      const sRec = W.recurring * (cRec.get(cat.id) || 0);
-      const sAmt = W.amount * (nAmt.get(cat.id) || 0);
-      const sCorr = Math.max(-1, Math.min(1, W.correction * (cCorr.get(cat.id) || 0)));
-      const total = sRecency + sLoc + sTime + sCal + sRec + sAmt + sCorr;
+      const fRecency = nRecency.get(cat.id) || 0;
+      const fLoc = nLoc.get(cat.id) || 0;
+      const fTime = nTime.get(cat.id) || 0;
+      const fCal = nCal.get(cat.id) || 0;
+      const fRec = cRec.get(cat.id) || 0;
+      const fAmt = nAmt.get(cat.id) || 0;
+      const fPayee = nPayee.get(cat.id) || 0;
+      const fCorr = Math.max(-1, Math.min(1, cCorr.get(cat.id) || 0));
+
+      signalVectors.category[cat.id] = {
+        recency: fRecency,
+        location: fLoc,
+        time: fTime,
+        calendar: fCal,
+        recurring: fRec,
+        amount: fAmt,
+        payee: fPayee,
+        correction: fCorr,
+      };
+
+      const sRecency = W.recency * fRecency;
+      const sLoc = W.location * fLoc;
+      const sTime = W.time * fTime;
+      const sCal = W.calendar * fCal;
+      const sRec = W.recurring * fRec;
+      const sAmt = W.amount * fAmt;
+      const sPayee = W.payee * fPayee;
+      const sCorr = Math.max(-1.6, Math.min(1.6, W.correction * fCorr));
+      const total = sRecency + sLoc + sTime + sCal + sRec + sAmt + sPayee + sCorr;
       return {
         id: cat.id,
         total,
-        parts: { sRecency, sLoc, sTime, sCal, sRec, sAmt },
+        parts: { sRecency, sLoc, sTime, sCal, sRec, sAmt, sPayee, sCorr },
       };
     });
 
@@ -418,7 +571,11 @@ export function predictManualTransactionMath(
     if (best && best.total > 0) {
       resolvedCategoryId = best.id;
       const p = best.parts;
-      if (p.sAmt >= p.sLoc && p.sAmt >= p.sRec && p.sAmt > 0.5) {
+      if (p.sPayee >= p.sAmt && p.sPayee >= p.sLoc && p.sPayee > 0.5) {
+        hint = 'Matched payee / SMS history';
+      } else if (p.sCorr >= p.sAmt && p.sCorr >= p.sLoc && p.sCorr > 0.6) {
+        hint = 'Learned from your edits';
+      } else if (p.sAmt >= p.sLoc && p.sAmt >= p.sRec && p.sAmt > 0.5) {
         hint = 'Matched amount history';
       } else if (p.sRec >= p.sLoc && p.sRec > 0.5) {
         hint = 'Recurring / bill due';
@@ -441,6 +598,7 @@ export function predictManualTransactionMath(
     dueRecurring,
     nearbyCluster: activeNearby,
     history: input.history,
+    corrections: input.corrections,
     accountId: resolvedAccountId,
     type: resolvedType,
     categoryId: resolvedCategoryId,
@@ -458,6 +616,7 @@ export function predictManualTransactionMath(
     calendar: nowCal,
     dueRecurring,
     nearbyCount: activeNearby.length,
+    signalVectors,
   };
 }
 
@@ -500,15 +659,21 @@ export function scoreSmsCategoryMath(input: SmsCategoryScoringInput): SmsCategor
   for (const txn of input.history) {
     if (txn.type !== input.type || !txn.category_id || !validIds.has(txn.category_id)) continue;
     const w = recencyWeight(txn.timestamp_unix, input.smsEpochSec);
-    const txnPayee = txn.payee ? txn.payee.trim().toLowerCase() : '';
+    const merchantCandidates = [txn.payee, txn.sms_merchant]
+      .filter((s): s is string => Boolean(s && s.trim()))
+      .map((s) => s.trim().toLowerCase());
 
-    if (normMerchant && txnPayee) {
-      if (txnPayee === normMerchant) {
+    if (normMerchant && merchantCandidates.length > 0) {
+      if (merchantCandidates.some((cand) => cand === normMerchant)) {
         addScore(sExact, txn.category_id, w);
       } else {
-        const overlap = merchantTokenOverlap(normMerchant, txnPayee);
-        if (overlap >= 0.5) {
-          addScore(sFuzzy, txn.category_id, w * overlap);
+        let maxOverlap = 0;
+        for (const cand of merchantCandidates) {
+          const ov = merchantTokenOverlap(normMerchant, cand);
+          if (ov > maxOverlap) maxOverlap = ov;
+        }
+        if (maxOverlap >= 0.5) {
+          addScore(sFuzzy, txn.category_id, w * maxOverlap);
         }
       }
     }
@@ -550,18 +715,20 @@ export function scoreSmsCategoryMath(input: SmsCategoryScoringInput): SmsCategor
     }
   }
 
-  // Learn directly from past SMS category corrections for the same or similar merchant
+  // Learn directly from past SMS & manual category corrections for the same or similar merchant
   if (normMerchant) {
     for (const corr of input.corrections) {
-      if (corr.source !== 'sms_suggestion' || corr.field !== 'category') continue;
+      if (corr.field !== 'category') continue;
+      if (corr.source !== 'sms_suggestion' && corr.source !== 'manual_add') continue;
       const ctx = parseCorrectionContext(corr.context_json);
       const corrMerch = typeof ctx.merchant === 'string' ? ctx.merchant.trim().toLowerCase() : '';
       if (!corrMerch) continue;
       const sim =
         corrMerch === normMerchant ? 1.0 : merchantTokenOverlap(normMerchant, corrMerch);
       if (sim < 0.5) continue;
+      const sourceWeight = corr.source === 'sms_suggestion' ? 1.0 : 0.8;
       const corrTs = Math.floor(Date.parse(corr.created_at) / 1000) || input.smsEpochSec;
-      const cw = recencyWeight(corrTs, input.smsEpochSec) * sim;
+      const cw = recencyWeight(corrTs, input.smsEpochSec) * sim * sourceWeight;
       if (corr.corrected_value && validIds.has(corr.corrected_value)) {
         addScore(sCorr, corr.corrected_value, cw);
       }
@@ -576,21 +743,42 @@ export function scoreSmsCategoryMath(input: SmsCategoryScoringInput): SmsCategor
   const nLoc = normalizeMap(sLoc);
   const nAmt = normalizeMap(sAmt);
   const nTimeCal = normalizeMap(sTimeCal);
-  const W = SMS_CATEGORY_WEIGHTS;
+  const W = input.weights ?? DEFAULT_SMS_CATEGORY_WEIGHTS;
+  const signalVectors: Record<string, SignalVector> = {};
 
   let bestId: string | null = null;
   let bestScore = 0;
   let bestReason: string | null = null;
 
   for (const cat of validCats) {
-    const pExact = W.exactPayee * (nExact.get(cat.id) || 0);
-    const pFuzzy = W.fuzzyMerchant * (nFuzzy.get(cat.id) || 0);
+    const fExact = nExact.get(cat.id) || 0;
+    const fFuzzy = nFuzzy.get(cat.id) || 0;
+    const fCorr = Math.max(-1, Math.min(1, sCorr.get(cat.id) || 0));
+    const fKw = input.keywordCategoryId === cat.id ? 1.0 : 0;
+    const fLoc = nLoc.get(cat.id) || 0;
+    const fAmt = nAmt.get(cat.id) || 0;
+    const fRec = sRec.get(cat.id) || 0;
+    const fTc = nTimeCal.get(cat.id) || 0;
+
+    signalVectors[cat.id] = {
+      exactPayee: fExact,
+      fuzzyMerchant: fFuzzy,
+      correctionMemory: fCorr,
+      keywordRule: fKw,
+      location: fLoc,
+      amount: fAmt,
+      recurring: fRec,
+      timeCalendar: fTc,
+    };
+
+    const pExact = W.exactPayee * fExact;
+    const pFuzzy = W.fuzzyMerchant * fFuzzy;
     const pCorr = Math.max(-2.0, Math.min(W.correctionMemory, W.correctionMemory * (sCorr.get(cat.id) || 0)));
-    const pKw = input.keywordCategoryId === cat.id ? W.keywordRule : 0;
-    const pLoc = W.location * (nLoc.get(cat.id) || 0);
-    const pAmt = W.amount * (nAmt.get(cat.id) || 0);
-    const pRec = W.recurring * (sRec.get(cat.id) || 0);
-    const pTc = W.timeCalendar * (nTimeCal.get(cat.id) || 0);
+    const pKw = W.keywordRule * fKw;
+    const pLoc = W.location * fLoc;
+    const pAmt = W.amount * fAmt;
+    const pRec = W.recurring * fRec;
+    const pTc = W.timeCalendar * fTc;
 
     const total = pExact + pFuzzy + pCorr + pKw + pLoc + pAmt + pRec + pTc;
     if (total > bestScore) {
@@ -611,5 +799,5 @@ export function scoreSmsCategoryMath(input: SmsCategoryScoringInput): SmsCategor
     }
   }
 
-  return { categoryId: bestId, score: bestScore, reason: bestReason };
+  return { categoryId: bestId, score: bestScore, reason: bestReason, signalVectors };
 }

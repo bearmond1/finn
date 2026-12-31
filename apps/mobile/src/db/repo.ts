@@ -96,11 +96,33 @@ export {
 } from './predictions';
 
 export {
+  predictManualTransactionMath,
+  scoreSmsCategoryMath,
+  type SignalVector,
+  type ManualSignalVectors,
+} from './prediction-scoring-math';
+
+export {
+  DEFAULT_MANUAL_WEIGHTS,
+  DEFAULT_SMS_CATEGORY_WEIGHTS,
+  learnPersonalizedWeights,
+  type ManualWeightSet,
+  type SmsCategoryWeightSet,
+  type PersonalizedWeightsProfile,
+  type SmsCalibrationSample,
+  type ConfirmationAccumulator,
+} from './prediction-weights-math';
+
+export {
   recordPredictionCorrection,
+  recordPredictionConfirmation,
   upsertSmsCategoryCorrection,
   linkSmsCorrectionTransaction,
   listRecentPredictionCorrections,
   getPredictionCorrectionStats,
+  getPersonalizedWeightsProfile,
+  invalidatePersonalizedWeightsCache,
+  resetPersonalizedWeights,
   type PredictionCorrectionContext,
   type PredictionCorrectionStats,
 } from './prediction-telemetry';
