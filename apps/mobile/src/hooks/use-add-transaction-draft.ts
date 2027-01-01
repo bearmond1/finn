@@ -3,18 +3,21 @@ import { Alert } from 'react-native';
 
 import type { DateTimeValue } from '@/components/date-time-picker-modal';
 import {
+  bucketTelemetryAmount,
   buildCategoryPathMap,
   createTransaction,
   deleteTransaction,
   filterCategoriesByType,
   getDefaultCategory,
   getLastActiveAccount,
+  getPersonalizedWeightsProfile,
   isLocationGuessEnabled,
   listAccounts,
   listCategories,
   listPayeeSuggestions,
   listTopUsedCategories,
   predictManualTransaction,
+  recordModelTelemetryEvent,
   recordPredictionConfirmation,
   recordPredictionCorrection,
   updateTransaction,
@@ -50,11 +53,17 @@ interface PredictedSnapshot {
   categoryId: string | null;
   runnerUpCategoryId: string | null;
   topAmount: number | null;
+  pillAmounts: number[];
   reason: string | null;
   timeBucket: string | null;
   isWeekend: boolean;
   isPaydayWindow: boolean;
   hasLocation: boolean;
+  fineNearbyCount: number;
+  coarseNearbyCount: number;
+  hasSequenceContext: boolean;
+  dueRecurringCount: number;
+  latencyMs: number | null;
   signalVectors: ManualSignalVectors | null;
 }
 
@@ -402,11 +411,17 @@ export function useAddTransactionDraft(
           categoryId: chosenCatId,
           runnerUpCategoryId,
           topAmount: pred.topAmounts[0]?.amount ?? null,
+          pillAmounts: pred.topAmounts.map((p) => p.amount),
           reason: pred.hint,
           timeBucket: pred.calendar.timeBucket,
           isWeekend: pred.calendar.isWeekend,
           isPaydayWindow: pred.calendar.isPaydayWindow,
           hasLocation: snap.latitude !== null && snap.longitude !== null,
+          fineNearbyCount: pred.nearbyCount ?? 0,
+          coarseNearbyCount: pred.coarseNearbyCount ?? 0,
+          hasSequenceContext: Boolean(pred.hasSequenceContext),
+          dueRecurringCount: pred.dueRecurring?.length ?? 0,
+          latencyMs: pred.latencyMs ?? null,
           signalVectors: pred.signalVectors ?? null,
         };
       } else if (!categoryManuallyPickedRef.current && pred.categoryId && activeType !== 'transfer') {
@@ -415,7 +430,12 @@ export function useAddTransactionDraft(
           categoryId: pred.categoryId,
           runnerUpCategoryId,
           topAmount: pred.topAmounts[0]?.amount ?? savedDraft.predicted.topAmount,
+          pillAmounts:
+            pred.topAmounts.length > 0
+              ? pred.topAmounts.map((p) => p.amount)
+              : savedDraft.predicted.pillAmounts,
           reason: pred.hint ?? savedDraft.predicted.reason,
+          latencyMs: pred.latencyMs ?? savedDraft.predicted.latencyMs,
           signalVectors: pred.signalVectors ?? savedDraft.predicted.signalVectors,
         };
       }
@@ -1014,6 +1034,71 @@ export function useAddTransactionDraft(
             context: baseCtx,
             transactionId: created.id,
           });
+        }
+
+        try {
+          const weightsProfile = getPersonalizedWeightsProfile();
+          const catPredSignals =
+            type !== 'transfer' && baseline.categoryId
+              ? (vecs?.category?.[baseline.categoryId] ?? null)
+              : null;
+          const catActualSignals =
+            type !== 'transfer' && selectedCategory?.id
+              ? (vecs?.category?.[selectedCategory.id] ?? null)
+              : null;
+          recordModelTelemetryEvent({
+            eventType: 'manual_tx_saved',
+            accountOk:
+              !baseline.accountFromParam && baseline.accountId
+                ? baseline.accountId === selectedAccount.id
+                : null,
+            typeOk: baseline.type ? baseline.type === type : null,
+            categoryOk:
+              type !== 'transfer' && baseline.categoryId && selectedCategory?.id
+                ? baseline.categoryId === selectedCategory.id
+                : null,
+            amountPillOk:
+              baseline.pillAmounts.length > 0
+                ? baseline.pillAmounts.some((p) => Math.abs(p - amount) < 0.01)
+                : null,
+            latencyMs: baseline.latencyMs,
+            predicted: {
+              accountId: baseline.accountId,
+              type: baseline.type,
+              categoryId: baseline.categoryId,
+              hasTopAmount: baseline.topAmount !== null,
+              reason: baseline.reason,
+            },
+            actual: {
+              accountId: selectedAccount.id,
+              type,
+              categoryId: type === 'transfer' ? null : (selectedCategory?.id ?? null),
+              amountBucket: bucketTelemetryAmount(convertedAmount ?? amount),
+            },
+            features: {
+              hasLocation: baseline.hasLocation,
+              fineNearbyCount: baseline.fineNearbyCount,
+              coarseNearbyCount: baseline.coarseNearbyCount,
+              hasSequenceContext: baseline.hasSequenceContext,
+              dueRecurringCount: baseline.dueRecurringCount,
+              timeBucket: baseline.timeBucket,
+              isWeekend: baseline.isWeekend,
+              isPaydayWindow: baseline.isPaydayWindow,
+              hasMerchant: Boolean(payee.trim()),
+              isCrossCurrency: isForeignCurrency,
+            },
+            signalAttribution: {
+              predictedSignals: catPredSignals,
+              actualSignals: catActualSignals,
+            },
+            activeWeightsSummary: {
+              manualConfirmations: weightsProfile.sampleCounts.manualConfirmations,
+              smsConfirmations: weightsProfile.sampleCounts.smsConfirmations,
+              summaryBadges: weightsProfile.summaryBadges,
+            },
+          });
+        } catch {
+          // non-fatal telemetry log error
         }
       }
 

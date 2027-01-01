@@ -13,11 +13,14 @@ import { createTransaction, deleteTransaction } from './transactions';
 import { scoreSmsCategory } from './predictions';
 import { resolveSmsKeywordCategoryId } from './prediction-features';
 import {
+  getPersonalizedWeightsProfile,
   invalidatePersonalizedWeightsCache,
   linkSmsCorrectionTransaction,
   recordPredictionConfirmation,
   upsertSmsCategoryCorrection,
 } from './prediction-telemetry';
+import { recordModelTelemetryEvent } from './prediction-telemetry-gcp';
+import { bucketTelemetryAmount } from './prediction-telemetry-gcp-math';
 import { getCurrentDateString, getCurrentTimeString } from '@/utils/datetime';
 
 export interface AccountTransactionStats {
@@ -383,16 +386,29 @@ export function updateSmsSuggestionLocation(
 
 export function linkSmsSuggestionToExisting(suggestionId: string): void {
   const db = getDatabase();
+  let telemetryPayload: Parameters<typeof recordModelTelemetryEvent>[0] | null = null;
+
   db.withTransactionSync(() => {
     const row = db.getFirstSync<{
       id: string;
+      account_id: string;
+      type: TransactionType;
+      amount: number;
       merchant: string | null;
+      category_id: string | null;
+      predicted_category_id: string | null;
+      latitude: number | null;
       duplicate_of_txn_id: string | null;
-    }>('SELECT id, merchant, duplicate_of_txn_id FROM sms_suggestions WHERE id = ?;', [
-      suggestionId,
-    ]);
+      transaction_id: string | null;
+    }>(
+      `SELECT id, account_id, type, amount, merchant, category_id, predicted_category_id,
+              latitude, duplicate_of_txn_id, transaction_id
+       FROM sms_suggestions WHERE id = ?;`,
+      [suggestionId]
+    );
     if (!row) return;
 
+    const targetTxnId = row.duplicate_of_txn_id || row.transaction_id;
     if (row.duplicate_of_txn_id) {
       enrichTransactionPayeeIfBlank(row.duplicate_of_txn_id, row.merchant);
     }
@@ -403,7 +419,53 @@ export function linkSmsSuggestionToExisting(suggestionId: string): void {
        WHERE id = ?;`,
       [new Date().toISOString(), suggestionId]
     );
+
+    if (targetTxnId && row.type !== 'transfer') {
+      const linkedTxn = db.getFirstSync<{ category_id: string | null }>(
+        'SELECT category_id FROM transactions WHERE id = ? AND is_deleted = 0;',
+        [targetTxnId]
+      );
+      const predCat = row.predicted_category_id ?? row.category_id;
+      const actualCat = linkedTxn?.category_id ?? null;
+      if (predCat && actualCat) {
+        telemetryPayload = {
+          eventType: 'sms_matched_existing',
+          accountOk: null,
+          typeOk: null,
+          categoryOk: predCat === actualCat,
+          amountPillOk: null,
+          latencyMs: null,
+          predicted: {
+            accountId: row.account_id,
+            type: row.type,
+            categoryId: predCat,
+          },
+          actual: {
+            accountId: row.account_id,
+            type: row.type,
+            categoryId: actualCat,
+            amountBucket: bucketTelemetryAmount(Number(row.amount)),
+          },
+          features: {
+            hasLocation: row.latitude != null,
+            fineNearbyCount: 0,
+            coarseNearbyCount: 0,
+            hasSequenceContext: false,
+            dueRecurringCount: 0,
+            hasMerchant: Boolean(row.merchant && row.merchant.trim()),
+          },
+        };
+      }
+    }
   });
+
+  if (telemetryPayload) {
+    try {
+      recordModelTelemetryEvent(telemetryPayload);
+    } catch {
+      // non-fatal telemetry log error
+    }
+  }
   invalidatePersonalizedWeightsCache();
 }
 
@@ -602,12 +664,13 @@ export function acceptSmsSuggestion(id: string): Transaction {
     );
     linkSmsCorrectionTransaction(id, txn.id);
 
-    if (
-      row.type !== 'transfer' &&
-      row.predicted_category_id &&
-      row.category_id &&
-      row.predicted_category_id === row.category_id
-    ) {
+    const origPredCat = row.predicted_category_id ?? row.category_id;
+    let smsLatencyMs: number | null = null;
+    let smsPredVec: Record<string, number> | null = null;
+    let smsActualVec: Record<string, number> | null = null;
+    let smsReason: string | null = null;
+
+    if (row.type !== 'transfer' && origPredCat && row.category_id) {
       const allCats = listCategoriesRaw(false);
       const validCats = filterCategoriesByType(allCats, row.type);
       const ruleLower = String(row.rule_id || '').toLowerCase();
@@ -631,25 +694,80 @@ export function acceptSmsSuggestion(id: string): Transaction {
         categories: allCats,
         keywordCategoryId: kwCatId,
       });
+      smsLatencyMs = scored.latencyMs ?? null;
+      smsReason = scored.reason;
       const vecs = scored.signalVectors || {};
-      const chosenVec = vecs[row.category_id];
-      let runnerUpVec: Record<string, number> | null = null;
-      let bestOtherSum = -1;
-      for (const [cid, vec] of Object.entries(vecs)) {
-        if (cid === row.category_id) continue;
-        const s = Object.values(vec).reduce((acc, v) => acc + v, 0);
-        if (s > bestOtherSum) {
-          bestOtherSum = s;
-          runnerUpVec = vec;
+      smsPredVec = vecs[origPredCat] ?? null;
+      smsActualVec = vecs[row.category_id] ?? null;
+
+      if (origPredCat === row.category_id) {
+        let runnerUpVec: Record<string, number> | null = null;
+        let bestOtherSum = -1;
+        for (const [cid, vec] of Object.entries(vecs)) {
+          if (cid === row.category_id) continue;
+          const s = Object.values(vec).reduce((acc, v) => acc + v, 0);
+          if (s > bestOtherSum) {
+            bestOtherSum = s;
+            runnerUpVec = vec;
+          }
         }
+        recordPredictionConfirmation({
+          head: 'sms',
+          chosenSignals: smsActualVec,
+          runnerUpSignals: runnerUpVec,
+        });
+      } else {
+        invalidatePersonalizedWeightsCache();
       }
-      recordPredictionConfirmation({
-        head: 'sms',
-        chosenSignals: chosenVec ?? null,
-        runnerUpSignals: runnerUpVec,
-      });
     } else {
       invalidatePersonalizedWeightsCache();
+    }
+
+    try {
+      const weightsProfile = getPersonalizedWeightsProfile();
+      recordModelTelemetryEvent({
+        eventType: 'sms_accepted',
+        accountOk: null,
+        typeOk: null,
+        categoryOk:
+          row.type !== 'transfer' && origPredCat && row.category_id
+            ? origPredCat === row.category_id
+            : null,
+        amountPillOk: null,
+        latencyMs: smsLatencyMs,
+        predicted: {
+          accountId: row.account_id,
+          type: row.type,
+          categoryId: origPredCat ?? null,
+          reason: smsReason,
+        },
+        actual: {
+          accountId: row.account_id,
+          type: row.type,
+          categoryId: row.category_id ?? null,
+          amountBucket: bucketTelemetryAmount(Number(row.amount)),
+        },
+        features: {
+          hasLocation: row.latitude != null && row.longitude != null,
+          fineNearbyCount: 0,
+          coarseNearbyCount: 0,
+          hasSequenceContext: false,
+          dueRecurringCount: 0,
+          hasMerchant: Boolean(row.merchant && row.merchant.trim()),
+          isCrossCurrency: hasForeignOriginal,
+        },
+        signalAttribution: {
+          predictedSignals: smsPredVec,
+          actualSignals: smsActualVec,
+        },
+        activeWeightsSummary: {
+          manualConfirmations: weightsProfile.sampleCounts.manualConfirmations,
+          smsConfirmations: weightsProfile.sampleCounts.smsConfirmations,
+          summaryBadges: weightsProfile.summaryBadges,
+        },
+      });
+    } catch {
+      // non-fatal telemetry log error
     }
   });
 

@@ -19,10 +19,12 @@ import type {
 
 interface WidgetSettingsModalProps {
   visible: boolean;
+  netWorthPeriod: WidgetPeriodConfig;
   piePeriod: WidgetPeriodConfig;
   trendPeriod: WidgetPeriodConfig;
   visibility: WidgetVisibilityConfig;
   onSave: (next: {
+    netWorthPeriod: WidgetPeriodConfig;
     piePeriod: WidgetPeriodConfig;
     trendPeriod: WidgetPeriodConfig;
     visibility: WidgetVisibilityConfig;
@@ -48,14 +50,19 @@ function parseCustomDays(text: string): number {
 
 export function WidgetSettingsModal({
   visible,
+  netWorthPeriod,
   piePeriod,
   trendPeriod,
   visibility,
   onSave,
   onClose,
 }: WidgetSettingsModalProps) {
+  const [showNetWorth, setShowNetWorth] = useState(visibility.showNetWorthChart !== false);
   const [showPie, setShowPie] = useState(visibility.showPieChart);
   const [showTrend, setShowTrend] = useState(visibility.showTrend);
+
+  const [nwPreset, setNwPreset] = useState<WidgetPeriodPreset>(netWorthPeriod.preset);
+  const [nwCustomDays, setNwCustomDays] = useState(String(netWorthPeriod.customDays ?? 30));
 
   const [piePreset, setPiePreset] = useState<WidgetPeriodPreset>(piePeriod.preset);
   const [pieCustomDays, setPieCustomDays] = useState(String(piePeriod.customDays ?? 30));
@@ -65,15 +72,22 @@ export function WidgetSettingsModal({
 
   useEffect(() => {
     if (!visible) return;
+    setShowNetWorth(visibility.showNetWorthChart !== false);
     setShowPie(visibility.showPieChart);
     setShowTrend(visibility.showTrend);
+    setNwPreset(netWorthPeriod.preset);
+    setNwCustomDays(String(netWorthPeriod.customDays ?? 30));
     setPiePreset(piePeriod.preset);
     setPieCustomDays(String(piePeriod.customDays ?? 30));
     setTrendPreset(trendPeriod.preset);
     setTrendCustomDays(String(trendPeriod.customDays ?? 30));
-  }, [visible, piePeriod, trendPeriod, visibility]);
+  }, [visible, netWorthPeriod, piePeriod, trendPeriod, visibility]);
 
   const handleApply = () => {
+    const nextNetWorth: WidgetPeriodConfig =
+      nwPreset === 'custom'
+        ? { preset: 'custom', customDays: parseCustomDays(nwCustomDays) }
+        : { preset: nwPreset };
     const nextPie: WidgetPeriodConfig =
       piePreset === 'custom'
         ? { preset: 'custom', customDays: parseCustomDays(pieCustomDays) }
@@ -84,9 +98,14 @@ export function WidgetSettingsModal({
         : { preset: trendPreset };
 
     onSave({
+      netWorthPeriod: nextNetWorth,
       piePeriod: nextPie,
       trendPeriod: nextTrend,
-      visibility: { showPieChart: showPie, showTrend },
+      visibility: {
+        showNetWorthChart: showNetWorth,
+        showPieChart: showPie,
+        showTrend,
+      },
     });
     onClose();
   };
@@ -96,6 +115,59 @@ export function WidgetSettingsModal({
       <SheetHeader title="Feed Widget Settings" onClose={onClose} />
 
       <MagneticModalScrollView contentContainerStyle={styles.scrollBody}>
+        {/* Net Worth Chart Widget */}
+        <View style={styles.sectionCard}>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleInfo}>
+              <Text style={styles.sectionTitle}>Net Worth Chart</Text>
+              <Text style={styles.sectionSub}>
+                Daily Net Worth (or selected account balance) trajectory over period
+              </Text>
+            </View>
+            <Switch
+              value={showNetWorth}
+              onValueChange={setShowNetWorth}
+              trackColor={{ false: '#CED4DA', true: '#007AFF' }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
+
+          {showNetWorth ? (
+            <>
+              <Text style={styles.fieldLabel}>Net Worth Period</Text>
+              <View style={styles.chipsWrap}>
+                {PERIOD_OPTIONS.map((opt) => {
+                  const active = nwPreset === opt.preset;
+                  return (
+                    <Pressable
+                      key={`nw-${opt.preset}`}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => setNwPreset(opt.preset)}>
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {nwPreset === 'custom' ? (
+                <View style={styles.customRow}>
+                  <Text style={styles.customLabel}>Days (1–365)</Text>
+                  <TextInput
+                    style={styles.customInput}
+                    value={nwCustomDays}
+                    onChangeText={(t) => setNwCustomDays(t.replace(/[^0-9]/g, ''))}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    placeholder="30"
+                    placeholderTextColor="#ADB5BD"
+                  />
+                </View>
+              ) : null}
+            </>
+          ) : null}
+        </View>
+
         {/* Expense Pie Chart Widget */}
         <View style={styles.sectionCard}>
           <View style={styles.toggleRow}>

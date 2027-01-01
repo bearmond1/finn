@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildCategoryTrendComparison,
+  buildNetWorthHistorySeries,
   expandCategoryWithDescendants,
   formatDeltaBadge,
   resolvePeriodWindows,
@@ -122,4 +123,96 @@ test('analytics-math: expandCategoryWithDescendants includes parent and nested s
   ];
   const ids = expandCategoryWithDescendants('root', cats);
   assert.deepEqual(ids.sort(), ['c1', 'c1a', 'c2', 'root']);
+});
+
+test('analytics-math: buildNetWorthHistorySeries reconstructs exact backward trajectory, cancels transfers, and downsamples preserving extrema', () => {
+  const fxRates = { USD: 1, EUR: 0.5 }; // 1 EUR = 2 USD
+  const accounts = [
+    { id: 'acc-usd', currency: 'USD', balance: 1200, initial_balance: 1000 },
+    { id: 'acc-eur', currency: 'EUR', balance: 100, initial_balance: 100 }, // 200 USD
+  ];
+  // Current total Net Worth on 2026-03-31 = 1200 + 200 = 1400 USD.
+  // Transactions in [2026-03-25 .. 2026-03-31]:
+  // - 2026-03-25: +500 USD salary on acc-usd
+  // - 2026-03-27: -400 USD spike expense on acc-usd
+  // - 2026-03-29: +100 USD income on acc-usd
+  // (Net change in window = +200 USD -> opening on 2026-03-24 close must be 1200 USD!)
+  const dailyDeltas = [
+    { account_id: 'acc-usd', date: '2026-03-25', net_delta: 500 },
+    { account_id: 'acc-usd', date: '2026-03-27', net_delta: -400 },
+    { account_id: 'acc-usd', date: '2026-03-29', net_delta: 100 },
+  ];
+
+  const series = buildNetWorthHistorySeries({
+    accounts,
+    dailyDeltas,
+    startYmd: '2026-03-25',
+    endYmd: '2026-03-31',
+    displayCurrency: 'USD',
+    fxRates,
+  });
+
+  assert.equal(series.endValue, 1400);
+  assert.equal(series.startValue, 1200);
+  assert.equal(series.delta, 200);
+  assert.equal(series.direction, 'up');
+  assert.equal(series.minValue, 1200);
+  assert.equal(series.maxValue, 1700); // peaked after +500 on Mar 25 before -400 on Mar 27
+  assert.equal(series.hasActivity, true);
+
+  // Internal same-currency transfer (-300 from acc-1, +300 to acc-2) leaves All-Accounts Net Worth flat
+  const transferAccounts = [
+    { id: 'a1', currency: 'GEL', balance: 700, initial_balance: 1000 },
+    { id: 'a2', currency: 'GEL', balance: 300, initial_balance: 0 },
+  ];
+  const transferDeltas = [
+    { account_id: 'a1', date: '2026-03-28', net_delta: -300 },
+    { account_id: 'a2', date: '2026-03-28', net_delta: 300 },
+  ];
+  const allNw = buildNetWorthHistorySeries({
+    accounts: transferAccounts,
+    dailyDeltas: transferDeltas,
+    startYmd: '2026-03-25',
+    endYmd: '2026-03-31',
+    displayCurrency: 'GEL',
+    fxRates: { GEL: 1 },
+  });
+  assert.equal(allNw.startValue, 1000);
+  assert.equal(allNw.endValue, 1000);
+  assert.equal(allNw.delta, 0);
+  assert.equal(allNw.direction, 'flat');
+
+  // Filtering to a1 alone shows the -300 outflow
+  const singleAcc = buildNetWorthHistorySeries({
+    accounts: transferAccounts,
+    dailyDeltas: transferDeltas,
+    startYmd: '2026-03-25',
+    endYmd: '2026-03-31',
+    displayCurrency: 'GEL',
+    fxRates: { GEL: 1 },
+    selectedAccountId: 'a1',
+  });
+  assert.equal(singleAcc.startValue, 1000);
+  assert.equal(singleAcc.endValue, 700);
+  assert.equal(singleAcc.delta, -300);
+  assert.equal(singleAcc.direction, 'down');
+
+  // 90-day window downsamples to <= 12 plotPoints while keeping exact min & max extrema
+  const longSeries = buildNetWorthHistorySeries({
+    accounts,
+    dailyDeltas: [
+      { account_id: 'acc-usd', date: '2026-02-10', net_delta: 900 },
+      { account_id: 'acc-usd', date: '2026-02-15', net_delta: -1500 },
+      { account_id: 'acc-usd', date: '2026-03-01', net_delta: 600 },
+    ],
+    startYmd: '2026-01-01',
+    endYmd: '2026-03-31',
+    displayCurrency: 'USD',
+    fxRates,
+    maxPlotPoints: 12,
+  });
+  assert.ok(longSeries.plotPoints.length <= 12);
+  const plottedVals = longSeries.plotPoints.map((p) => p.value);
+  assert.ok(plottedVals.includes(longSeries.minValue));
+  assert.ok(plottedVals.includes(longSeries.maxValue));
 });

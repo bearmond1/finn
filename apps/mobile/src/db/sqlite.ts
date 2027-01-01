@@ -241,6 +241,24 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
     );
   `);
 
+  // Structured model evaluation telemetry queue structured for Google Cloud Logging / BigQuery
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS prediction_telemetry_events (
+      id             TEXT PRIMARY KEY,
+      schema_version TEXT NOT NULL,
+      model_version  TEXT NOT NULL,
+      event_type     TEXT NOT NULL,
+      account_ok     INTEGER,
+      type_ok        INTEGER,
+      category_ok    INTEGER,
+      amount_pill_ok INTEGER,
+      latency_ms     REAL,
+      payload_json   TEXT NOT NULL,
+      created_at     TEXT NOT NULL,
+      synced_at      TEXT
+    );
+  `);
+
   // Persistent backup checkpoints created before overwrite imports (enables one-tap rollback)
   db.execSync(`
     CREATE TABLE IF NOT EXISTS import_backups (
@@ -297,6 +315,8 @@ function createSchemaAndIndexes(db: SQLite.SQLiteDatabase) {
       ON prediction_corrections(source, field, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_pred_corr_sms
       ON prediction_corrections(sms_suggestion_id) WHERE sms_suggestion_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_pred_telemetry_sync_created
+      ON prediction_telemetry_events(synced_at, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_import_backups_created
       ON import_backups(created_at DESC);
   `);

@@ -695,6 +695,56 @@ export function restoreTransaction(id: string): void {
   db.runSync('UPDATE transactions SET is_deleted = 0, updated_at = ? WHERE id = ?;', [now, id]);
 }
 
+export interface AccountDailyDeltaRow {
+  account_id: string;
+  date: string;
+  net_delta: number;
+}
+
+export function listAccountDailyDeltasSince(
+  startYmd: string,
+  accountId?: string
+): AccountDailyDeltaRow[] {
+  const db = getDatabase();
+  const params: SQLiteBindValue[] = [startYmd, startYmd];
+  let whereAcc = '';
+  if (accountId) {
+    whereAcc = 'WHERE account_id = ?';
+    params.push(accountId);
+  }
+  const rows = db.getAllSync<AccountDailyDeltaRow>(
+    `SELECT account_id, date, ROUND(SUM(delta), 4) AS net_delta
+     FROM (
+       SELECT
+         account_id,
+         date,
+         CASE
+           WHEN type = 'income' THEN converted_amount
+           WHEN type IN ('expense', 'transfer') THEN -converted_amount
+           ELSE 0
+         END AS delta
+       FROM transactions
+       WHERE is_deleted = 0 AND date >= ?
+       UNION ALL
+       SELECT
+         to_account_id AS account_id,
+         date,
+         converted_amount AS delta
+       FROM transactions
+       WHERE is_deleted = 0 AND type = 'transfer' AND to_account_id IS NOT NULL AND date >= ?
+     )
+     ${whereAcc}
+     GROUP BY account_id, date
+     ORDER BY date ASC;`,
+    params
+  );
+  return rows.map((r) => ({
+    account_id: String(r.account_id),
+    date: String(r.date),
+    net_delta: Number(r.net_delta || 0),
+  }));
+}
+
 export function countTransactionsForAccount(accountId: string): number {
   const db = getDatabase();
   const row = db.getFirstSync<{ count: number }>(

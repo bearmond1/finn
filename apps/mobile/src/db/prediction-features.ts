@@ -8,6 +8,7 @@ export interface CalendarFeatures {
   dayOfMonth: number; // 1..31
   dayOfWeek: number; // 0 (Sun) .. 6 (Sat)
   hour: number; // 0..23
+  hourFraction: number; // 0..24 continuous
   timeBucket: TimeBucket;
   isWeekend: boolean;
   isPaydayWindow: boolean;
@@ -70,6 +71,21 @@ export interface NearbyScoredTxn {
   distMeters: number;
   distWeight: number;
 }
+
+export interface MultiScaleLocationClusters {
+  fine: NearbyScoredTxn[]; // <= 25m (exact venue)
+  coarse: NearbyScoredTxn[]; // (25m, 250m] (mall / block / indoor GPS drift)
+}
+
+export interface ShortHorizonSequenceSignal {
+  hasRecentActivity: boolean;
+  cashAccountBoost: number; // 0..1 boost for cash accounts after recent ATM/cash withdrawal
+  categoryScores: Map<string, number>; // normalized 0..1 learned 5-90m transition scores
+}
+
+export const FINE_LOCATION_RADIUS_METERS = 25;
+export const COARSE_LOCATION_RADIUS_METERS = 250;
+export const SEQUENCE_HORIZON_SEC = 90 * 60; // 90 minutes
 
 export const RECENCY_HALF_LIFE_DAYS = 30;
 const RECENCY_FLOOR = 0.05;
@@ -211,6 +227,33 @@ export function parseHour(timeStr: string | null | undefined): number {
   return Number.isFinite(h) && h >= 0 && h <= 23 ? h : 12;
 }
 
+export function parseFractionalHour(timeStr: string | null | undefined): number {
+  if (!timeStr) return 12;
+  const m = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/.exec(timeStr.trim());
+  if (!m) return parseHour(timeStr);
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  const sec = m[3] ? Number(m[3]) : 0;
+  if (!Number.isFinite(h) || h < 0 || h > 23) return 12;
+  const validMin = Number.isFinite(min) && min >= 0 && min <= 59 ? min : 0;
+  const validSec = Number.isFinite(sec) && sec >= 0 && sec <= 59 ? sec : 0;
+  return h + validMin / 60 + validSec / 3600;
+}
+
+/**
+ * Smooth 24-hour circular Gaussian similarity (eliminates hard bucket boundary cliffs
+ * like 10:59 vs 11:01 and wraps midnight 23:50 <-> 00:10 cleanly).
+ */
+export function circularHourSimilarity(
+  h1: number,
+  h2: number,
+  sigmaHours = 1.75
+): number {
+  const rawDiff = Math.abs(h1 - h2) % 24;
+  const circDiff = Math.min(rawDiff, 24 - rawDiff);
+  return Math.exp(-(circDiff * circDiff) / (2 * sigmaHours * sigmaHours));
+}
+
 export function circularDayOfMonthDiff(d1: number, d2: number): number {
   const raw = Math.abs(d1 - d2);
   return Math.min(raw, Math.abs(30 - raw));
@@ -274,12 +317,14 @@ export function extractCalendarFeatures(
   const { y, m, d } = parseYmdParts(dateYmd);
   const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   const hour = parseHour(timeStr);
+  const hourFraction = parseFractionalHour(timeStr);
   const yearMonth = `${y}-${String(m).padStart(2, '0')}`;
   return {
     yearMonth,
     dayOfMonth: d,
     dayOfWeek: utcDay,
     hour,
+    hourFraction,
     timeBucket: hourToTimeBucket(hour),
     isWeekend: utcDay === 0 || utcDay === 6,
     isPaydayWindow: isDayInPaydayWindow(d, paydayDays),
@@ -316,9 +361,10 @@ export function clusterNearbyHistory(
   history: ScoringHistoryTxn[],
   latitude: number | null,
   longitude: number | null,
-  radiusMeters = 20
+  radiusMeters = FINE_LOCATION_RADIUS_METERS
 ): NearbyScoredTxn[] {
   if (latitude === null || longitude === null) return [];
+  const decayScale = radiusMeters <= 40 ? 15 : 110;
   const nearby: NearbyScoredTxn[] = [];
   for (const txn of history) {
     if (txn.latitude == null || txn.longitude == null) continue;
@@ -327,11 +373,222 @@ export function clusterNearbyHistory(
       nearby.push({
         txn,
         distMeters: dist,
-        distWeight: Math.exp(-dist / 15),
+        distWeight: Math.exp(-dist / decayScale),
       });
     }
   }
   return nearby;
+}
+
+/**
+ * Two-tier spatial clustering:
+ * - `fine` (`<= 25 m`): exact store / cafe / transit gate
+ * - `coarse` (`(25 m, 250 m]`): mall / shopping street / metro complex / indoor GPS drift fallback
+ */
+export function clusterMultiScaleLocation(
+  history: ScoringHistoryTxn[],
+  latitude: number | null,
+  longitude: number | null,
+  fineRadiusMeters = FINE_LOCATION_RADIUS_METERS,
+  coarseRadiusMeters = COARSE_LOCATION_RADIUS_METERS
+): MultiScaleLocationClusters {
+  if (latitude === null || longitude === null) {
+    return { fine: [], coarse: [] };
+  }
+  const fine: NearbyScoredTxn[] = [];
+  const coarse: NearbyScoredTxn[] = [];
+  for (const txn of history) {
+    if (txn.latitude == null || txn.longitude == null) continue;
+    const dist = haversineMeters(latitude, longitude, txn.latitude, txn.longitude);
+    if (dist <= fineRadiusMeters) {
+      fine.push({
+        txn,
+        distMeters: dist,
+        distWeight: Math.exp(-dist / 15),
+      });
+    } else if (dist <= coarseRadiusMeters) {
+      coarse.push({
+        txn,
+        distMeters: dist,
+        distWeight: Math.exp(-dist / 110),
+      });
+    }
+  }
+  return { fine, coarse };
+}
+
+/**
+ * Per-category Gaussian log-amount density `exp(-(ln(x) - mu)^2 / (2 * sigma^2))`.
+ * Separates micro (1-5), small (5-25), medium (25-120), and large (120+) variable-price
+ * categories even when exact `±15%` amount proximity has never seen `targetAmount`.
+ */
+export function computeCategoryLogAmountScores(opts: {
+  history: ScoringHistoryTxn[];
+  accountId: string | null;
+  type: TransactionType;
+  validCategoryIds: Set<string>;
+  targetAmount: number | null | undefined;
+  nowEpochSec: number;
+}): Map<string, number> {
+  const out = new Map<string, number>();
+  if (opts.targetAmount == null || opts.targetAmount <= 0) return out;
+  const targetLog = Math.log(opts.targetAmount);
+
+  const stats = new Map<
+    string,
+    { count: number; wSum: number; meanLog: number; m2Log: number }
+  >();
+
+  for (const t of opts.history) {
+    if (t.type !== opts.type || !t.category_id || !opts.validCategoryIds.has(t.category_id)) {
+      continue;
+    }
+    if (t.amount <= 0) continue;
+    const accFactor = opts.accountId && t.account_id !== opts.accountId ? 0.3 : 1.0;
+    const w = recencyWeight(t.timestamp_unix, opts.nowEpochSec) * accFactor;
+    const lx = Math.log(t.amount);
+    const cur = stats.get(t.category_id);
+    if (!cur) {
+      stats.set(t.category_id, { count: 1, wSum: w, meanLog: lx, m2Log: 0 });
+    } else {
+      const nextWSum = cur.wSum + w;
+      const delta = lx - cur.meanLog;
+      const nextMean = cur.meanLog + (w / nextWSum) * delta;
+      const nextM2 = cur.m2Log + w * delta * (lx - nextMean);
+      cur.count += 1;
+      cur.wSum = nextWSum;
+      cur.meanLog = nextMean;
+      cur.m2Log = nextM2;
+    }
+  }
+
+  let maxScore = 0;
+  for (const [catId, st] of stats.entries()) {
+    if (st.count < 2 || st.wSum <= 0) continue;
+    const variance = st.m2Log / st.wSum;
+    const sigma = Math.max(0.45, Math.min(1.6, Math.sqrt(Math.max(0, variance)) + 0.2));
+    const z = (targetLog - st.meanLog) / sigma;
+    const density = Math.exp(-0.5 * z * z);
+    if (density >= 0.08) {
+      out.set(catId, density);
+      if (density > maxScore) maxScore = density;
+    }
+  }
+
+  if (maxScore > 0) {
+    for (const [k, v] of out.entries()) {
+      out.set(k, v / maxScore);
+    }
+  }
+  return out;
+}
+
+function isAtmOrCashWithdrawalTxn(txn: ScoringHistoryTxn): boolean {
+  const text = `${txn.payee || ''} ${txn.sms_merchant || ''} ${txn.category_name || ''}`.toLowerCase();
+  return /\batm\b|cash\s*out|cash\s*withdrawal|bancomat/.test(text);
+}
+
+/**
+ * Short-horizon session context (transactions occurring 0..90 minutes before `nowEpochSec`):
+ * 1. Recent ATM/cash withdrawal boosts active Cash accounts for the next manual entry.
+ * 2. Learned short-horizon category transitions `prevCategory -> nextCategory` (<= 90m).
+ */
+export function computeShortHorizonSequenceSignal(opts: {
+  history: ScoringHistoryTxn[];
+  nowEpochSec: number;
+  targetType: TransactionType;
+  validCategoryIds: Set<string>;
+  horizonSec?: number;
+}): ShortHorizonSequenceSignal {
+  const horizon = opts.horizonSec ?? SEQUENCE_HORIZON_SEC;
+  const recentPredecessors: Array<{ txn: ScoringHistoryTxn; ageSec: number; decay: number }> = [];
+
+  for (const t of opts.history) {
+    const ageSec = opts.nowEpochSec - t.timestamp_unix;
+    if (ageSec >= 0 && ageSec <= horizon) {
+      recentPredecessors.push({
+        txn: t,
+        ageSec,
+        decay: Math.exp(-ageSec / (45 * 60)),
+      });
+    }
+  }
+
+  if (recentPredecessors.length === 0) {
+    return { hasRecentActivity: false, cashAccountBoost: 0, categoryScores: new Map() };
+  }
+
+  let cashAccountBoost = 0;
+  for (const r of recentPredecessors) {
+    if (isAtmOrCashWithdrawalTxn(r.txn)) {
+      cashAccountBoost = Math.max(cashAccountBoost, r.decay);
+    }
+  }
+
+  const categoryScores = new Map<string, number>();
+  const prevCatWeights = new Map<string, number>();
+  for (const r of recentPredecessors) {
+    if (r.txn.category_id) {
+      prevCatWeights.set(
+        r.txn.category_id,
+        Math.max(prevCatWeights.get(r.txn.category_id) || 0, r.decay)
+      );
+    }
+  }
+
+  if (prevCatWeights.size > 0 && opts.history.length >= 4) {
+    // Sort chronologically ascending to count <= 90m category transitions
+    const asc = [...opts.history].sort((a, b) => a.timestamp_unix - b.timestamp_unix);
+    const transCounts = new Map<string, Map<string, { weight: number; count: number }>>();
+
+    for (let i = 0; i < asc.length; i++) {
+      const prev = asc[i];
+      if (!prev.category_id || !prevCatWeights.has(prev.category_id)) continue;
+      for (let j = i + 1; j < asc.length; j++) {
+        const next = asc[j];
+        const dt = next.timestamp_unix - prev.timestamp_unix;
+        if (dt > horizon) break;
+        if (dt < 30) continue; // skip simultaneous split imports
+        if (next.type !== opts.targetType || !next.category_id) continue;
+        if (!opts.validCategoryIds.has(next.category_id)) continue;
+
+        const pairW = recencyWeight(next.timestamp_unix, opts.nowEpochSec) * Math.exp(-dt / (45 * 60));
+        let nextMap = transCounts.get(prev.category_id);
+        if (!nextMap) {
+          nextMap = new Map();
+          transCounts.set(prev.category_id, nextMap);
+        }
+        const cur = nextMap.get(next.category_id) || { weight: 0, count: 0 };
+        cur.weight += pairW;
+        cur.count += 1;
+        nextMap.set(next.category_id, cur);
+      }
+    }
+
+    let maxScore = 0;
+    for (const [prevCatId, triggerDecay] of prevCatWeights.entries()) {
+      const nextMap = transCounts.get(prevCatId);
+      if (!nextMap) continue;
+      for (const [nextCatId, entry] of nextMap.entries()) {
+        if (entry.count < 2) continue;
+        const val = (categoryScores.get(nextCatId) || 0) + triggerDecay * entry.weight;
+        categoryScores.set(nextCatId, val);
+        if (val > maxScore) maxScore = val;
+      }
+    }
+
+    if (maxScore > 0) {
+      for (const [k, v] of categoryScores.entries()) {
+        categoryScores.set(k, v / maxScore);
+      }
+    }
+  }
+
+  return {
+    hasRecentActivity: true,
+    cashAccountBoost,
+    categoryScores,
+  };
 }
 
 /**
@@ -386,7 +643,7 @@ export function detectDueRecurringPatterns(
     categoryId: string | null;
     payee: string | null;
     label: string;
-    items: Array<{ amount: number; day: number; ym: string }>;
+    items: Array<{ amount: number; day: number; ym: string; epochDay: number }>;
   };
 
   const groups = new Map<string, GroupBucket>();
@@ -398,10 +655,11 @@ export function detectDueRecurringPatterns(
       ? `p|${t.account_id}|${t.type}|${t.category_id || ''}|${normPayee}`
       : `a|${t.account_id}|${t.type}|${t.category_id || ''}|${amountBucket}`;
     const parts = parseYmdParts(t.date);
+    const epochDay = Math.floor(Date.UTC(parts.y, parts.m - 1, parts.d) / 86_400_000);
     const ym = `${parts.y}-${String(parts.m).padStart(2, '0')}`;
     const existing = groups.get(groupKey);
     if (existing) {
-      existing.items.push({ amount: t.amount, day: parts.d, ym });
+      existing.items.push({ amount: t.amount, day: parts.d, ym, epochDay });
     } else {
       groups.set(groupKey, {
         accountId: t.account_id,
@@ -409,24 +667,71 @@ export function detectDueRecurringPatterns(
         categoryId: t.category_id,
         payee: t.payee,
         label: t.payee || t.category_name || 'Recurring',
-        items: [{ amount: t.amount, day: parts.d, ym }],
+        items: [{ amount: t.amount, day: parts.d, ym, epochDay }],
       });
     }
   }
 
   for (const g of groups.values()) {
-    // Must appear across >= 2 distinct months, and NOT already logged this month
-    const distinctMonths = new Set(g.items.map((x) => x.ym));
-    if (distinctMonths.size < 2 || distinctMonths.has(nowFeatures.yearMonth)) {
-      continue;
-    }
-
-    // Check consistent amount (±2% or ±0.02 from median)
     const amts = g.items.map((x) => x.amount).sort((a, b) => a - b);
     const medianAmt = amts[Math.floor(amts.length / 2)];
     const consistentAmt = g.items.filter(
       (x) => Math.abs(x.amount - medianAmt) <= Math.max(0.02, medianAmt * 0.02)
     );
+    const dedupKey = `${g.accountId}|${g.type}|${g.categoryId || ''}|${Math.round(medianAmt * 100)}`;
+    if (seenKeys.has(dedupKey)) continue;
+
+    // 2a. Weekly (7 ± 1 d) and biweekly (14 ± 2 d) implicit recurring detection (>= 3 occurrences)
+    if (consistentAmt.length >= 3) {
+      const uniqueDays = Array.from(new Set(consistentAmt.map((x) => x.epochDay))).sort(
+        (a, b) => a - b
+      );
+      if (uniqueDays.length >= 3 && !uniqueDays.includes(nowEpochDay)) {
+        const latestDay = uniqueDays[uniqueDays.length - 1];
+        const daysSinceLast = nowEpochDay - latestDay;
+        const gaps: number[] = [];
+        for (let i = 1; i < uniqueDays.length; i++) {
+          gaps.push(uniqueDays[i] - uniqueDays[i - 1]);
+        }
+        const weeklyGaps = gaps.filter((gap) => gap >= 6 && gap <= 8);
+        const biweeklyGaps = gaps.filter((gap) => gap >= 12 && gap <= 16);
+
+        const isWeekly =
+          weeklyGaps.length >= 2 &&
+          weeklyGaps.length >= gaps.length * 0.65 &&
+          daysSinceLast >= 6 &&
+          daysSinceLast <= 8;
+        const isBiweekly =
+          !isWeekly &&
+          biweeklyGaps.length >= 2 &&
+          biweeklyGaps.length >= gaps.length * 0.65 &&
+          daysSinceLast >= 12 &&
+          daysSinceLast <= 16;
+
+        if (isWeekly || isBiweekly) {
+          seenKeys.add(dedupKey);
+          const matchingHits = isWeekly ? weeklyGaps.length : biweeklyGaps.length;
+          results.push({
+            accountId: g.accountId,
+            type: g.type,
+            categoryId: g.categoryId,
+            amount: Math.round(medianAmt * 100) / 100,
+            payee: g.payee,
+            label: g.label,
+            confidence: Math.min(0.92, 0.62 + 0.08 * matchingHits),
+            source: 'detected_recurring',
+          });
+          continue;
+        }
+      }
+    }
+
+    // 2b. Monthly recurring: >= 2 distinct months, not already logged this month
+    const distinctMonths = new Set(g.items.map((x) => x.ym));
+    if (distinctMonths.size < 2 || distinctMonths.has(nowFeatures.yearMonth)) {
+      continue;
+    }
+
     const consistentMonths = new Set(consistentAmt.map((x) => x.ym));
     if (consistentMonths.size < 2) continue;
 
@@ -442,8 +747,6 @@ export function detectDueRecurringPatterns(
     // Due near today's day-of-month (±2 days)
     if (circularDayOfMonthDiff(nowFeatures.dayOfMonth, medianDay) > 2) continue;
 
-    const dedupKey = `${g.accountId}|${g.type}|${g.categoryId || ''}|${Math.round(medianAmt * 100)}`;
-    if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
 
     results.push({

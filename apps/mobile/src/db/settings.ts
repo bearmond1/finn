@@ -59,6 +59,17 @@ export function setLocationGuessEnabled(enabled: boolean): boolean {
   return enabled;
 }
 
+export function getNetWorthPeriod(): WidgetPeriodConfig {
+  const raw = getMetaValue('widget_networth_period');
+  return raw ? sanitizeWidgetPeriod(raw) : DEFAULT_WIDGET_PERIOD;
+}
+
+export function setNetWorthPeriod(config: WidgetPeriodConfig): WidgetPeriodConfig {
+  const safe = sanitizeWidgetPeriod(config);
+  setMetaValue('widget_networth_period', JSON.stringify(safe));
+  return safe;
+}
+
 export function getPieChartPeriod(): WidgetPeriodConfig {
   const raw = getMetaValue('widget_pie_period');
   return raw ? sanitizeWidgetPeriod(raw) : DEFAULT_WIDGET_PERIOD;
@@ -82,15 +93,18 @@ export function setTrendWidgetPeriod(config: WidgetPeriodConfig): WidgetPeriodCo
 }
 
 export function getWidgetVisibility(): WidgetVisibilityConfig {
+  const nwRaw = getMetaValue('widget_show_networth');
   const pieRaw = getMetaValue('widget_show_pie');
   const trendRaw = getMetaValue('widget_show_trend');
   return {
+    showNetWorthChart: nwRaw === null ? true : nwRaw !== 'false' && nwRaw !== '0',
     showPieChart: pieRaw === null ? true : pieRaw !== 'false' && pieRaw !== '0',
     showTrend: trendRaw === null ? true : trendRaw !== 'false' && trendRaw !== '0',
   };
 }
 
 export function setWidgetVisibility(config: WidgetVisibilityConfig): WidgetVisibilityConfig {
+  setMetaValue('widget_show_networth', config.showNetWorthChart !== false ? 'true' : 'false');
   setMetaValue('widget_show_pie', config.showPieChart ? 'true' : 'false');
   setMetaValue('widget_show_trend', config.showTrend ? 'true' : 'false');
   return config;

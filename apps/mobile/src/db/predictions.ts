@@ -469,6 +469,12 @@ function loadScoringContext(historyLimit = 500): {
   return { history, explicitRecurring };
 }
 
+function nowHighResMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 export function predictManualTransaction(opts: {
   accounts: Account[];
   categories: Category[];
@@ -482,6 +488,7 @@ export function predictManualTransaction(opts: {
   dateYmd?: string;
   timeStr?: string;
 }): ManualPredictionResult {
+  const t0 = nowHighResMs();
   const { history, explicitRecurring } = loadScoringContext(500);
   const corrections = listRecentPredictionCorrections(300);
   const profile = getPersonalizedWeightsProfile();
@@ -489,7 +496,7 @@ export function predictManualTransaction(opts: {
   const nowTimeStr = opts.timeStr || getCurrentTimeString();
   const nowEpochSec = Math.floor(Date.now() / 1000);
 
-  return predictManualTransactionMath({
+  const res = predictManualTransactionMath({
     accounts: opts.accounts,
     categories: opts.categories,
     history,
@@ -509,6 +516,10 @@ export function predictManualTransaction(opts: {
     accountRecencyScale: profile.accountRecencyScale,
     accountBias: profile.accountBias,
   });
+  return {
+    ...res,
+    latencyMs: Math.round(Math.max(0, nowHighResMs() - t0) * 100) / 100,
+  };
 }
 
 export function scoreSmsCategory(opts: {
@@ -525,15 +536,20 @@ export function scoreSmsCategory(opts: {
   categories: Category[];
   keywordCategoryId?: string | null;
 }): SmsCategoryScoringResult {
+  const t0 = nowHighResMs();
   const { history, explicitRecurring } = loadScoringContext(600);
   const corrections = listRecentPredictionCorrections(300);
   const profile = getPersonalizedWeightsProfile();
 
-  return scoreSmsCategoryMath({
+  const res = scoreSmsCategoryMath({
     ...opts,
     history,
     explicitRecurring,
     corrections,
     weights: profile.smsCategory,
   });
+  return {
+    ...res,
+    latencyMs: Math.round(Math.max(0, nowHighResMs() - t0) * 100) / 100,
+  };
 }

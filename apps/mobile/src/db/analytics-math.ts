@@ -1,5 +1,5 @@
 import type { Category } from './types';
-import type { ExpenseCategoryRow } from './transactions';
+import type { AccountDailyDeltaRow, ExpenseCategoryRow } from './transactions';
 import { convertToBaseCurrency } from '../services/fx-math';
 import { getCurrentDateString } from '../utils/datetime';
 import { formatMoney, round2 } from '../utils/format';
@@ -19,8 +19,35 @@ export interface WidgetPeriodConfig {
 }
 
 export interface WidgetVisibilityConfig {
+  showNetWorthChart?: boolean;
   showPieChart: boolean;
   showTrend: boolean;
+}
+
+export interface NetWorthAccountInput {
+  id: string;
+  currency: string;
+  balance?: number;
+  initial_balance?: number;
+}
+
+export interface NetWorthPoint {
+  date: string;
+  value: number;
+}
+
+export interface NetWorthSeriesSummary {
+  dailyPoints: NetWorthPoint[];
+  plotPoints: NetWorthPoint[];
+  startValue: number;
+  endValue: number;
+  minValue: number;
+  maxValue: number;
+  delta: number;
+  deltaPercent: number | null;
+  direction: 'up' | 'down' | 'flat';
+  currency: string;
+  hasActivity: boolean;
 }
 
 export interface PeriodDateWindows {
@@ -353,4 +380,189 @@ export function formatCompactSignedDelta(delta: number): string {
   const sign = delta > 0 ? '+' : '-';
   const abs = Math.abs(delta);
   return `${sign}${formatMoney(abs, abs >= 100 ? 0 : 2)}`;
+}
+
+function parseYmdLocal(ymd: string): Date {
+  const parts = ymd.split('-').map((p) => Number(p));
+  return new Date(parts[0] || 1970, (parts[1] || 1) - 1, parts[2] || 1);
+}
+
+/**
+ * Reconstructs daily Net Worth (or single-account balance) backward from live
+ * account balances so today's endValue matches the header Net Worth to the cent,
+ * internal transfers cancel across accounts, and plotPoints preserve min/max extrema.
+ */
+export function buildNetWorthHistorySeries(opts: {
+  accounts: NetWorthAccountInput[];
+  dailyDeltas: AccountDailyDeltaRow[];
+  startYmd: string;
+  endYmd: string;
+  displayCurrency: string;
+  fxRates: Record<string, number>;
+  selectedAccountId?: string;
+  maxPlotPoints?: number;
+}): NetWorthSeriesSummary {
+  const {
+    accounts,
+    dailyDeltas,
+    startYmd,
+    endYmd,
+    displayCurrency,
+    fxRates,
+    selectedAccountId,
+    maxPlotPoints = 28,
+  } = opts;
+
+  const targetAccounts = selectedAccountId
+    ? accounts.filter((a) => a.id === selectedAccountId)
+    : accounts;
+
+  if (targetAccounts.length === 0) {
+    return {
+      dailyPoints: [],
+      plotPoints: [],
+      startValue: 0,
+      endValue: 0,
+      minValue: 0,
+      maxValue: 0,
+      delta: 0,
+      deltaPercent: 0,
+      direction: 'flat',
+      currency: displayCurrency,
+      hasActivity: false,
+    };
+  }
+
+  const targetIds = new Set(targetAccounts.map((a) => a.id));
+  const startDate = parseYmdLocal(startYmd);
+  const endDate = parseYmdLocal(endYmd);
+  const dates: string[] = [];
+  let cursor = startDate;
+  while (cursor.getTime() <= endDate.getTime() && dates.length <= 400) {
+    dates.push(getCurrentDateString(cursor));
+    cursor = addDaysLocal(cursor, 1);
+  }
+  if (dates.length === 0) {
+    dates.push(endYmd);
+  }
+
+  const futureDeltaByAcc = new Map<string, number>();
+  const windowDeltaByAccDate = new Map<string, number>();
+  let hasActivity = false;
+
+  for (const row of dailyDeltas) {
+    if (!targetIds.has(row.account_id)) continue;
+    const dVal = Number(row.net_delta || 0);
+    if (!Number.isFinite(dVal) || Math.abs(dVal) < 1e-6) continue;
+
+    if (row.date > endYmd) {
+      futureDeltaByAcc.set(row.account_id, (futureDeltaByAcc.get(row.account_id) || 0) + dVal);
+    } else if (row.date >= startYmd) {
+      hasActivity = true;
+      const key = `${row.account_id}:${row.date}`;
+      windowDeltaByAccDate.set(key, (windowDeltaByAccDate.get(key) || 0) + dVal);
+    }
+  }
+
+  const runningByAcc = new Map<string, number>();
+  for (const acc of targetAccounts) {
+    const live = Number.isFinite(acc.balance)
+      ? Number(acc.balance)
+      : Number(acc.initial_balance || 0);
+    runningByAcc.set(acc.id, live - (futureDeltaByAcc.get(acc.id) || 0));
+  }
+
+  const sumDisplayTotal = (): number => {
+    let sum = 0;
+    for (const acc of targetAccounts) {
+      const bal = runningByAcc.get(acc.id) || 0;
+      const conv =
+        acc.currency.toUpperCase() === displayCurrency.toUpperCase()
+          ? bal
+          : convertToBaseCurrency(bal, acc.currency, displayCurrency, fxRates);
+      if (Number.isFinite(conv)) {
+        sum += conv;
+      }
+    }
+    return round2(sum);
+  };
+
+  const eodPoints: NetWorthPoint[] = new Array(dates.length);
+  for (let i = dates.length - 1; i >= 0; i -= 1) {
+    const d = dates[i];
+    eodPoints[i] = { date: d, value: sumDisplayTotal() };
+    for (const acc of targetAccounts) {
+      const delta = windowDeltaByAccDate.get(`${acc.id}:${d}`) || 0;
+      if (delta !== 0) {
+        runningByAcc.set(acc.id, (runningByAcc.get(acc.id) || 0) - delta);
+      }
+    }
+  }
+
+  const openingDate = getCurrentDateString(addDaysLocal(startDate, -1));
+  const openingPoint: NetWorthPoint = {
+    date: openingDate,
+    value: sumDisplayTotal(),
+  };
+
+  const dailyPoints: NetWorthPoint[] = [openingPoint, ...eodPoints];
+  const startValue = dailyPoints[0].value;
+  const endValue = dailyPoints[dailyPoints.length - 1].value;
+
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  let minIdx = 0;
+  let maxIdx = 0;
+  for (let i = 0; i < dailyPoints.length; i += 1) {
+    const v = dailyPoints[i].value;
+    if (v < minValue) {
+      minValue = v;
+      minIdx = i;
+    }
+    if (v > maxValue) {
+      maxValue = v;
+      maxIdx = i;
+    }
+  }
+
+  const safeCap = Math.max(6, Math.round(maxPlotPoints));
+  let plotPoints: NetWorthPoint[];
+  if (dailyPoints.length <= safeCap) {
+    plotPoints = dailyPoints;
+  } else {
+    const keepIndices = new Set<number>([0, dailyPoints.length - 1, minIdx, maxIdx]);
+    const innerSlots = Math.max(2, safeCap - keepIndices.size);
+    for (let s = 1; s <= innerSlots; s += 1) {
+      const idx = Math.round((s * (dailyPoints.length - 1)) / (innerSlots + 1));
+      keepIndices.add(idx);
+    }
+    const sorted = Array.from(keepIndices).sort((a, b) => a - b);
+    plotPoints = sorted.map((idx) => dailyPoints[idx]);
+  }
+
+  const delta = round2(endValue - startValue);
+  let direction: NetWorthSeriesSummary['direction'] = 'flat';
+  if (delta > 0.005) direction = 'up';
+  else if (delta < -0.005) direction = 'down';
+
+  const deltaPercent =
+    direction === 'flat'
+      ? 0
+      : Math.abs(startValue) > 0.005
+        ? round2((delta / Math.abs(startValue)) * 100)
+        : null;
+
+  return {
+    dailyPoints,
+    plotPoints,
+    startValue,
+    endValue,
+    minValue: Number.isFinite(minValue) ? minValue : 0,
+    maxValue: Number.isFinite(maxValue) ? maxValue : 0,
+    delta,
+    deltaPercent,
+    direction,
+    currency: displayCurrency,
+    hasActivity,
+  };
 }

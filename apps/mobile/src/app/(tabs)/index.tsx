@@ -24,6 +24,7 @@ import {
 } from '@/components/expense-pie-chart';
 import { AccountSmsChooserModal } from '@/components/feed/account-sms-chooser-modal';
 import { CategoryTrendCard } from '@/components/feed/category-trend-card';
+import { NetWorthChartCard } from '@/components/feed/net-worth-chart-card';
 import { PendingApprovalsSection } from '@/components/feed/pending-approvals-section';
 import { SmsSuggestionsSection } from '@/components/feed/sms-suggestions-section';
 import { WidgetSettingsModal } from '@/components/feed/widget-settings-modal';
@@ -32,9 +33,11 @@ import { SmsThreadPickerModal } from '@/components/sms-thread-picker-modal';
 import { TransactionRow } from '@/components/transaction-row';
 import {
   acceptSmsSuggestion,
+  type AccountDailyDeltaRow,
   applyOneTapBalanceAdjustment,
   approveRecurringOccurrence,
   buildCategoryTrendComparison,
+  buildNetWorthHistorySeries,
   DEFAULT_WIDGET_PERIOD,
   dismissAccountBalanceWarning,
   dismissAllPendingSmsSuggestions,
@@ -42,11 +45,13 @@ import {
   ExpenseCategoryRow,
   getBaseCurrency,
   getCurrentDateString,
+  getNetWorthPeriod,
   getPieChartPeriod,
   getTrendWidgetPeriod,
   getWidgetVisibility,
   linkSmsSuggestionToExisting,
   listAccountBalanceWarnings,
+  listAccountDailyDeltasSince,
   listAccounts,
   listCategories,
   listExpensesInRange,
@@ -59,6 +64,7 @@ import {
   restoreDismissedSmsSuggestions,
   restoreRecurringScheduleSnapshot,
   restoreSmsSuggestionPending,
+  setNetWorthPeriod,
   setPieChartPeriod,
   setTrendWidgetPeriod,
   setWidgetVisibility,
@@ -102,14 +108,18 @@ export default function FeedScreen() {
 
   const [hasMoreTxns, setHasMoreTxns] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [netWorthPeriod, setNetWorthPeriodState] =
+    useState<WidgetPeriodConfig>(DEFAULT_WIDGET_PERIOD);
   const [piePeriod, setPiePeriodState] = useState<WidgetPeriodConfig>(DEFAULT_WIDGET_PERIOD);
   const [trendPeriod, setTrendPeriodState] = useState<WidgetPeriodConfig>(DEFAULT_WIDGET_PERIOD);
   const [widgetVisibility, setWidgetVisibilityState] = useState<WidgetVisibilityConfig>({
+    showNetWorthChart: true,
     showPieChart: true,
     showTrend: true,
   });
   const [widgetSettingsVisible, setWidgetSettingsVisible] = useState(false);
 
+  const [rawNetWorthDeltas, setRawNetWorthDeltas] = useState<AccountDailyDeltaRow[]>([]);
   const [rawPieExpenses, setRawPieExpenses] = useState<ExpenseCategoryRow[]>([]);
   const [rawTrendCurrent, setRawTrendCurrent] = useState<ExpenseCategoryRow[]>([]);
   const [rawTrendPrevious, setRawTrendPrevious] = useState<ExpenseCategoryRow[]>([]);
@@ -147,15 +157,19 @@ export default function FeedScreen() {
       setHasMoreTxns(fetchedTxns.length > RECENT_TXN_LIMIT);
       setTransactions(fetchedTxns.slice(0, RECENT_TXN_LIMIT));
 
+      const nextNetWorthPeriod = getNetWorthPeriod();
       const nextPiePeriod = getPieChartPeriod();
       const nextTrendPeriod = getTrendWidgetPeriod();
       const nextVisibility = getWidgetVisibility();
+      setNetWorthPeriodState(nextNetWorthPeriod);
       setPiePeriodState(nextPiePeriod);
       setTrendPeriodState(nextTrendPeriod);
       setWidgetVisibilityState(nextVisibility);
 
+      const nwWin = resolvePeriodWindows(nextNetWorthPeriod);
       const pieWin = resolvePeriodWindows(nextPiePeriod);
       const trendWin = resolvePeriodWindows(nextTrendPeriod);
+      setRawNetWorthDeltas(listAccountDailyDeltasSince(nwWin.currentStart, selectedAccountId));
       setRawPieExpenses(listExpensesInRange(pieWin.currentStart, pieWin.currentEnd, selectedAccountId));
       setRawTrendCurrent(
         listExpensesInRange(trendWin.currentStart, trendWin.currentEnd, selectedAccountId)
@@ -274,10 +288,33 @@ export default function FeedScreen() {
     [accounts, selectedAccountId]
   );
 
+  const netWorthWindow = useMemo(() => resolvePeriodWindows(netWorthPeriod), [netWorthPeriod]);
   const pieWindow = useMemo(() => resolvePeriodWindows(piePeriod), [piePeriod]);
   const trendWindow = useMemo(() => resolvePeriodWindows(trendPeriod), [trendPeriod]);
 
   const displayCurrency = selectedAccount ? selectedAccount.currency : baseCurrency;
+
+  const netWorthSeries = useMemo(
+    () =>
+      buildNetWorthHistorySeries({
+        accounts,
+        dailyDeltas: rawNetWorthDeltas,
+        startYmd: netWorthWindow.currentStart,
+        endYmd: netWorthWindow.currentEnd,
+        displayCurrency,
+        fxRates,
+        selectedAccountId,
+      }),
+    [
+      accounts,
+      rawNetWorthDeltas,
+      netWorthWindow.currentStart,
+      netWorthWindow.currentEnd,
+      displayCurrency,
+      fxRates,
+      selectedAccountId,
+    ]
+  );
 
   const pieChartData = useMemo(
     () => buildExpensePieSlices(rawPieExpenses, displayCurrency, fxRates),
@@ -305,10 +342,12 @@ export default function FeedScreen() {
 
   const handleSaveWidgetSettings = useCallback(
     (next: {
+      netWorthPeriod: WidgetPeriodConfig;
       piePeriod: WidgetPeriodConfig;
       trendPeriod: WidgetPeriodConfig;
       visibility: WidgetVisibilityConfig;
     }) => {
+      setNetWorthPeriod(next.netWorthPeriod);
       setPieChartPeriod(next.piePeriod);
       setTrendWidgetPeriod(next.trendPeriod);
       setWidgetVisibility(next.visibility);
@@ -489,6 +528,15 @@ export default function FeedScreen() {
           onOpenBindFlow={handleOpenBindFlow}
         />
 
+        {widgetVisibility.showNetWorthChart !== false && accounts.length > 0 ? (
+          <NetWorthChartCard
+            series={netWorthSeries}
+            periodLabel={netWorthWindow.label}
+            accountLabel={selectedAccount ? selectedAccount.name : undefined}
+            onOpenSettings={() => setWidgetSettingsVisible(true)}
+          />
+        ) : null}
+
         {widgetVisibility.showPieChart ? (
           <ExpensePieChartCard
             slices={pieChartData.slices}
@@ -555,6 +603,8 @@ export default function FeedScreen() {
       handleLinkDuplicateSms,
       handleOpenBindFlow,
       handleSkipRecurring,
+      netWorthSeries,
+      netWorthWindow.label,
       openAllTransactions,
       pendingApprovals,
       pieChartData,
@@ -744,6 +794,7 @@ export default function FeedScreen() {
 
       <WidgetSettingsModal
         visible={widgetSettingsVisible}
+        netWorthPeriod={netWorthPeriod}
         piePeriod={piePeriod}
         trendPeriod={trendPeriod}
         visibility={widgetVisibility}

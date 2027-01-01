@@ -19,6 +19,8 @@ fin/
 └── finnapi/          # FastAPI server (asyncpg, raw SQL, JWT auth, sync, export)
 packages/
 └── api-client/       # Auto-generated TypeScript client (never edit schema.d.ts manually)
+docs/
+└── UNKNOWN_BANK_NOTIFICATIONS.md # Multi-tier SMS & DFA email unknown-format strategy & coverage log
 scripts/
 ├── check.ps1 / .sh           # Single-command linter + test suite runner
 ├── build-release-apk.ps1/.sh # Build Android .apk and attach to GitHub Releases

@@ -20,7 +20,9 @@ import { DataTransferCard } from '@/components/settings/data-transfer-card';
 import { CURRENCY_BY_CODE } from '@/constants/currencies';
 import { Palette, Radii } from '@/constants/theme';
 import {
+  exportModelTelemetryGcpNdjson,
   getBaseCurrency,
+  getModelTelemetrySummary,
   getPersonalizedWeightsProfile,
   getPredictionCorrectionStats,
   getSavedBaseCurrency,
@@ -29,12 +31,14 @@ import {
   resetPersonalizedWeights,
   setBaseCurrency,
   setLocationGuessEnabled,
+  type ModelTelemetrySummary,
   type PersonalizedWeightsProfile,
   type PredictionCorrectionStats,
 } from '@/db/repo';
 import type { SyncMeta } from '@/db/types';
 import { useMagneticScroll } from '@/hooks/use-magnetic-scroll';
 import { getCachedOrFallbackRates, getExchangeRates } from '@/services/exchange-rates';
+import { saveExportFile } from '@/services/file-transfer';
 import { recomputeLocationGuess, useLocationSnapshot } from '@/services/location';
 import {
   checkBackgroundLocationPermission,
@@ -42,6 +46,7 @@ import {
   requestBackgroundLocationPermission,
 } from '@/services/sms-sync';
 import { getSyncMeta } from '@/services/sync';
+import { getErrorMessage } from '@/utils/errors';
 import { showToast } from '@/utils/toast';
 
 export default function SettingsScreen() {
@@ -61,6 +66,7 @@ export default function SettingsScreen() {
   const [fxRefreshing, setFxRefreshing] = useState(false);
   const [correctionStats, setCorrectionStats] = useState<PredictionCorrectionStats | null>(null);
   const [weightsProfile, setWeightsProfile] = useState<PersonalizedWeightsProfile | null>(null);
+  const [telemetrySummary, setTelemetrySummary] = useState<ModelTelemetrySummary | null>(null);
   const [transferRefreshKey, setTransferRefreshKey] = useState(0);
 
   const loadAll = useCallback(() => {
@@ -80,6 +86,7 @@ export default function SettingsScreen() {
     setFxUpdatedAt(cached.updatedAt);
     setCorrectionStats(getPredictionCorrectionStats());
     setWeightsProfile(getPersonalizedWeightsProfile());
+    setTelemetrySummary(getModelTelemetrySummary());
     setTransferRefreshKey((k) => k + 1);
   }, []);
 
@@ -171,7 +178,55 @@ export default function SettingsScreen() {
     );
   };
 
+  const handleExportGcpTelemetry = async () => {
+    try {
+      const batch = exportModelTelemetryGcpNdjson('YOUR_GCP_PROJECT', 1000);
+      if (batch.count === 0) {
+        Alert.alert(
+          'No Telemetry Events Yet',
+          'Save manual transactions or accept SMS suggestions first to record prediction evaluation logs.'
+        );
+        return;
+      }
+      const stamp = new Date().toISOString().slice(0, 10);
+      const saved = await saveExportFile(
+        `finn-prediction-telemetry-gcp-${stamp}.ndjson`,
+        'application/x-ndjson',
+        batch.ndjson
+      );
+      if (saved.saved) {
+        showToast({
+          message: `Exported ${batch.count} GCP LogEntry event(s)`,
+          tone: 'success',
+        });
+      }
+    } catch (e: unknown) {
+      Alert.alert('Export Failed', getErrorMessage(e, 'Could not export GCP telemetry log.'));
+    }
+  };
+
   const baseInfo = CURRENCY_BY_CODE[baseCurrency];
+  const telemetryMetricsLine = (() => {
+    if (!telemetrySummary || telemetrySummary.totalEvents === 0) return null;
+    const parts: string[] = [];
+    if (telemetrySummary.manualCategoryAccuracyPct !== null) {
+      parts.push(`Cat ${telemetrySummary.manualCategoryAccuracyPct}%`);
+    }
+    if (telemetrySummary.accountAccuracyPct !== null) {
+      parts.push(`Acc ${telemetrySummary.accountAccuracyPct}%`);
+    }
+    if (telemetrySummary.smsCategoryAccuracyPct !== null) {
+      parts.push(`SMS ${telemetrySummary.smsCategoryAccuracyPct}%`);
+    }
+    if (telemetrySummary.amountPillHitPct !== null) {
+      parts.push(`Pills ${telemetrySummary.amountPillHitPct}%`);
+    }
+    if (telemetrySummary.avgLatencyMs !== null) {
+      parts.push(`${telemetrySummary.avgLatencyMs} ms`);
+    }
+    parts.push(`${telemetrySummary.pendingSyncCount} queued for GCP`);
+    return parts.join(' • ');
+  })();
   const smsSignalsCount =
     (weightsProfile?.sampleCounts.smsConfirmations || 0) +
     (weightsProfile?.sampleCounts.smsMatched || 0);
@@ -255,8 +310,8 @@ export default function SettingsScreen() {
               <View style={styles.toggleTextCol}>
                 <Text style={styles.cardHeaderInline}>Location-Based Guessing</Text>
                 <Text style={styles.toggleSubtitle}>
-                  Preset account, type, and category when at least 3 past transactions exist within
-                  20 m.
+                  Preset account, type, and category using 2-tier GPS clustering (25 m venue + 250 m
+                  area fallback).
                 </Text>
               </View>
               <Switch
@@ -317,6 +372,25 @@ export default function SettingsScreen() {
                   <Text style={styles.resetWeightsText}>Reset</Text>
                 </Pressable>
               ) : null}
+            </View>
+
+            <View style={styles.bgLocRow}>
+              <View style={styles.toggleTextCol}>
+                <Text style={styles.bgLocTitle}>Prediction Telemetry (Google Cloud)</Text>
+                <Text style={styles.toggleSubtitle}>
+                  {telemetryMetricsLine
+                    ? `${telemetryMetricsLine} (${telemetrySummary?.modelVersion})`
+                    : 'Queues privacy-safe accuracy, latency & signal attribution entries in Cloud Logging format.'}
+                </Text>
+              </View>
+              <Pressable
+                style={styles.fxRefreshBtn}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Export Google Cloud prediction telemetry log"
+                onPress={handleExportGcpTelemetry}>
+                <Text style={styles.fxRefreshText}>Export GCP</Text>
+              </Pressable>
             </View>
           </View>
 

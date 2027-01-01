@@ -1,5 +1,6 @@
 import type { PredictionCorrection, TransactionType } from './types';
 import {
+  COARSE_LOCATION_RADIUS_METERS,
   clusterNearbyHistory,
   extractCalendarFeatures,
   detectPaydayDays,
@@ -11,13 +12,16 @@ export interface ManualWeightSet {
   account: {
     recency: number;
     location: number;
+    coarseLocation: number;
     time: number;
     calendar: number;
     recurring: number;
+    sequence: number;
   };
   type: {
     recency: number;
     location: number;
+    coarseLocation: number;
     time: number;
     calendar: number;
     recurring: number;
@@ -26,11 +30,14 @@ export interface ManualWeightSet {
   category: {
     recency: number;
     location: number;
+    coarseLocation: number;
     time: number;
     calendar: number;
     recurring: number;
     amount: number;
+    amountMagnitude: number;
     payee: number;
+    sequence: number;
     correction: number;
   };
 }
@@ -41,8 +48,11 @@ export interface SmsCategoryWeightSet {
   correctionMemory: number;
   keywordRule: number;
   location: number;
+  coarseLocation: number;
   amount: number;
+  amountMagnitude: number;
   recurring: number;
+  sequence: number;
   timeCalendar: number;
 }
 
@@ -50,13 +60,16 @@ export const DEFAULT_MANUAL_WEIGHTS: ManualWeightSet = {
   account: {
     recency: 1.0,
     location: 2.4,
+    coarseLocation: 1.1,
     time: 0.6,
     calendar: 0.45,
     recurring: 2.2,
+    sequence: 1.15,
   },
   type: {
     recency: 1.0,
     location: 2.0,
+    coarseLocation: 0.9,
     time: 0.5,
     calendar: 0.7,
     recurring: 2.2,
@@ -65,11 +78,14 @@ export const DEFAULT_MANUAL_WEIGHTS: ManualWeightSet = {
   category: {
     recency: 1.0,
     location: 2.6,
+    coarseLocation: 1.25,
     time: 0.9,
     calendar: 0.6,
     recurring: 2.5,
     amount: 3.2,
+    amountMagnitude: 1.15,
     payee: 2.8,
+    sequence: 1.2,
     correction: 0.9,
   },
 };
@@ -80,8 +96,11 @@ export const DEFAULT_SMS_CATEGORY_WEIGHTS: SmsCategoryWeightSet = {
   correctionMemory: 3.6,
   keywordRule: 2.0,
   location: 1.8,
+  coarseLocation: 0.95,
   amount: 1.6,
+  amountMagnitude: 0.85,
   recurring: 2.2,
+  sequence: 0.8,
   timeCalendar: 0.7,
 };
 
@@ -203,8 +222,11 @@ function inferLegacyManualReasonKey(
   hasLocation: boolean
 ): string | null {
   const r = (reason || '').toLowerCase();
+  if (r.includes('area') || r.includes('district')) return `${field}.coarseLocation`;
   if (r.includes('nearby') || r.includes('location')) return `${field}.location`;
+  if (r.includes('magnitude') || r.includes('range')) return `${field}.amountMagnitude`;
   if (r.includes('amount')) return `${field}.amount`;
+  if (r.includes('sequence') || r.includes('session')) return `${field}.sequence`;
   if (r.includes('recurring') || r.includes('bill')) return `${field}.recurring`;
   if (r.includes('payday')) return `${field}.calendar`;
   if (
@@ -268,26 +290,49 @@ function computeEmpiricalPriors(
     return clamp(1 + shrink * clamp(lift * 0.45, -0.22, 0.32), 0.8, 1.3);
   };
 
-  // 1. GPS 20m cluster category purity (includes SMS arrival GPS)
+  // 1. GPS fine (25m) & coarse (250m) cluster category purity (includes SMS arrival GPS)
   const geoTxns = categorized.filter((t) => t.latitude != null && t.longitude != null);
   if (geoTxns.length >= 6) {
-    let clusterHits = 0;
-    let clusterPairs = 0;
+    let fineHits = 0;
+    let finePairs = 0;
+    let coarseHits = 0;
+    let coarsePairs = 0;
     const sampleGeo = geoTxns.slice(0, 80);
     for (const anchor of sampleGeo) {
-      const nearby = clusterNearbyHistory(sampleGeo, anchor.latitude, anchor.longitude, 20);
-      if (nearby.length < 3) continue;
-      for (const n of nearby) {
-        if (n.txn.id === anchor.id) continue;
-        clusterPairs += 1;
-        if (n.txn.category_id === anchor.category_id) clusterHits += 1;
+      const within250 = clusterNearbyHistory(
+        sampleGeo,
+        anchor.latitude,
+        anchor.longitude,
+        COARSE_LOCATION_RADIUS_METERS
+      );
+      const fine = within250.filter((n) => n.distMeters <= 25);
+      const coarse = within250.filter((n) => n.distMeters > 25);
+      if (fine.length >= 3) {
+        for (const n of fine) {
+          if (n.txn.id === anchor.id) continue;
+          finePairs += 1;
+          if (n.txn.category_id === anchor.category_id) fineHits += 1;
+        }
+      }
+      if (within250.length >= 3 && coarse.length >= 1) {
+        for (const n of coarse) {
+          if (n.txn.id === anchor.id) continue;
+          coarsePairs += 1;
+          if (n.txn.category_id === anchor.category_id) coarseHits += 1;
+        }
       }
     }
-    if (clusterPairs >= 6) {
-      const locPrior = purityToPrior(clusterHits / clusterPairs, clusterPairs / 2);
+    if (finePairs >= 6) {
+      const locPrior = purityToPrior(fineHits / finePairs, finePairs / 2);
       priors['category.location'] = locPrior;
       priors['account.location'] = locPrior;
       priors['sms.location'] = locPrior;
+    }
+    if (coarsePairs >= 6) {
+      const coarsePrior = purityToPrior(coarseHits / coarsePairs, coarsePairs / 2);
+      priors['category.coarseLocation'] = coarsePrior;
+      priors['account.coarseLocation'] = coarsePrior;
+      priors['sms.coarseLocation'] = coarsePrior;
     }
   }
 
@@ -574,13 +619,16 @@ export function learnPersonalizedWeights(opts: {
     account: {
       recency: scale(DEFAULT_MANUAL_WEIGHTS.account.recency, 'account.recency'),
       location: scale(DEFAULT_MANUAL_WEIGHTS.account.location, 'account.location'),
+      coarseLocation: scale(DEFAULT_MANUAL_WEIGHTS.account.coarseLocation, 'account.coarseLocation'),
       time: scale(DEFAULT_MANUAL_WEIGHTS.account.time, 'account.time'),
       calendar: scale(DEFAULT_MANUAL_WEIGHTS.account.calendar, 'account.calendar'),
       recurring: scale(DEFAULT_MANUAL_WEIGHTS.account.recurring, 'account.recurring'),
+      sequence: scale(DEFAULT_MANUAL_WEIGHTS.account.sequence, 'account.sequence'),
     },
     type: {
       recency: scale(DEFAULT_MANUAL_WEIGHTS.type.recency, 'type.recency'),
       location: scale(DEFAULT_MANUAL_WEIGHTS.type.location, 'type.location'),
+      coarseLocation: scale(DEFAULT_MANUAL_WEIGHTS.type.coarseLocation, 'type.coarseLocation'),
       time: scale(DEFAULT_MANUAL_WEIGHTS.type.time, 'type.time'),
       calendar: scale(DEFAULT_MANUAL_WEIGHTS.type.calendar, 'type.calendar'),
       recurring: scale(DEFAULT_MANUAL_WEIGHTS.type.recurring, 'type.recurring'),
@@ -589,11 +637,20 @@ export function learnPersonalizedWeights(opts: {
     category: {
       recency: scale(DEFAULT_MANUAL_WEIGHTS.category.recency, 'category.recency'),
       location: scale(DEFAULT_MANUAL_WEIGHTS.category.location, 'category.location'),
+      coarseLocation: scale(
+        DEFAULT_MANUAL_WEIGHTS.category.coarseLocation,
+        'category.coarseLocation'
+      ),
       time: scale(DEFAULT_MANUAL_WEIGHTS.category.time, 'category.time'),
       calendar: scale(DEFAULT_MANUAL_WEIGHTS.category.calendar, 'category.calendar'),
       recurring: scale(DEFAULT_MANUAL_WEIGHTS.category.recurring, 'category.recurring'),
       amount: scale(DEFAULT_MANUAL_WEIGHTS.category.amount, 'category.amount'),
+      amountMagnitude: scale(
+        DEFAULT_MANUAL_WEIGHTS.category.amountMagnitude,
+        'category.amountMagnitude'
+      ),
       payee: scale(DEFAULT_MANUAL_WEIGHTS.category.payee, 'category.payee'),
+      sequence: scale(DEFAULT_MANUAL_WEIGHTS.category.sequence, 'category.sequence'),
       correction: scale(DEFAULT_MANUAL_WEIGHTS.category.correction, 'category.correction'),
     },
   };
@@ -604,17 +661,25 @@ export function learnPersonalizedWeights(opts: {
     correctionMemory: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.correctionMemory, 'sms.correctionMemory'),
     keywordRule: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.keywordRule, 'sms.keywordRule'),
     location: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.location, 'sms.location'),
+    coarseLocation: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.coarseLocation, 'sms.coarseLocation'),
     amount: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.amount, 'sms.amount'),
+    amountMagnitude: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.amountMagnitude, 'sms.amountMagnitude'),
     recurring: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.recurring, 'sms.recurring'),
+    sequence: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.sequence, 'sms.sequence'),
     timeCalendar: scale(DEFAULT_SMS_CATEGORY_WEIGHTS.timeCalendar, 'sms.timeCalendar'),
   };
 
   // Build compact human-readable badges for any feature shifted >= 12% from baseline
   const trackedRatios: Array<{ label: string; ratio: number }> = [
     { label: 'Location', ratio: manual.category.location / DEFAULT_MANUAL_WEIGHTS.category.location },
+    {
+      label: 'Area GPS',
+      ratio: manual.category.coarseLocation / DEFAULT_MANUAL_WEIGHTS.category.coarseLocation,
+    },
     { label: 'Amount', ratio: manual.category.amount / DEFAULT_MANUAL_WEIGHTS.category.amount },
     { label: 'Payee', ratio: manual.category.payee / DEFAULT_MANUAL_WEIGHTS.category.payee },
     { label: 'Time', ratio: manual.category.time / DEFAULT_MANUAL_WEIGHTS.category.time },
+    { label: 'Sequence', ratio: manual.category.sequence / DEFAULT_MANUAL_WEIGHTS.category.sequence },
     { label: 'Calendar', ratio: manual.category.calendar / DEFAULT_MANUAL_WEIGHTS.category.calendar },
     { label: 'Recurring', ratio: manual.category.recurring / DEFAULT_MANUAL_WEIGHTS.category.recurring },
     { label: 'SMS Merchant', ratio: smsCategory.exactPayee / DEFAULT_SMS_CATEGORY_WEIGHTS.exactPayee },

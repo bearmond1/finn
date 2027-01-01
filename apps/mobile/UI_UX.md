@@ -43,7 +43,7 @@ Import tokens from `@/constants/theme` in React Native/Web components, or from `
 | Expense / Income / Transfer toggle | `TypeSwitcher` (`src/components/ui/type-switcher.tsx`) | 3-way segmented control; switching to `'transfer'` enforces same-currency destination account and clears category/payee. |
 | Transaction list item | `TransactionRow` (`src/components/transaction-row.tsx`) | Pass `perspectiveAccountId` when scoped to one account; pass `compact` inside nested detail sheets. Automatically renders `≈ converted_amount` subtitle for cross-currency rows. |
 | Quick amount, FX & payee pills | `SwipeAmountCard`, `AmountPillsRow`, `PayeePillsRow` (`src/components/add/`) | Tappable currency pill + tappable FX rate & converted-amount override pills on foreign-currency entries; up to 5 amount pills; up to 5 ranked payee autocomplete pills (`rankPayeeSuggestions`). |
-| Feed queues & analytics widgets | `PendingApprovalsSection`, `BalanceWarningCard`, `SmsSuggestionsSection`, `ExpensePieChartCard`, `CategoryTrendCard`, `WidgetSettingsModal` | Action queues hide completely when empty. Both analytics widgets support 1-tap header collapse (`▾`/`▸`), `⚙` period settings, and category drilldown into `/transactions`. |
+| Feed queues & analytics widgets | `PendingApprovalsSection`, `BalanceWarningCard`, `SmsSuggestionsSection`, `NetWorthChartCard`, `ExpensePieChartCard`, `CategoryTrendCard`, `WidgetSettingsModal` | Action queues hide completely when empty. All three analytics widgets support 1-tap header collapse (`▾`/`▸`) and `⚙` period settings; `NetWorthChartCard` supports tap-to-inspect point scrubbing, while `ExpensePieChartCard` and `CategoryTrendCard` drill down into `/transactions`. |
 
 ---
 

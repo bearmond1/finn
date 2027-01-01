@@ -24,6 +24,7 @@ export {
   listExpensesInRange,
   listExpensesLastNDays,
   listTransactionsByRecurring,
+  listAccountDailyDeltasSince,
   getTransaction,
   createTransaction,
   updateTransaction,
@@ -32,6 +33,7 @@ export {
   restoreTransaction,
   countTransactionsForAccount,
   listPayeeSuggestions,
+  type AccountDailyDeltaRow,
   type ExpenseCategoryRow,
   type TransactionSortOption,
   type TransactionQueryFilter,
@@ -50,6 +52,7 @@ export {
   sanitizeWidgetPeriod,
   resolvePeriodWindows,
   buildCategoryTrendComparison,
+  buildNetWorthHistorySeries,
   expandCategoryWithDescendants,
   formatDeltaBadge,
   formatCompactSignedDelta,
@@ -59,6 +62,9 @@ export {
   type PeriodDateWindows,
   type CategoryTrendItem,
   type CategoryTrendSummary,
+  type NetWorthAccountInput,
+  type NetWorthPoint,
+  type NetWorthSeriesSummary,
 } from './analytics-math';
 
 export {
@@ -68,6 +74,8 @@ export {
   setBaseCurrency,
   isLocationGuessEnabled,
   setLocationGuessEnabled,
+  getNetWorthPeriod,
+  setNetWorthPeriod,
   getPieChartPeriod,
   setPieChartPeriod,
   getTrendWidgetPeriod,
@@ -126,6 +134,34 @@ export {
   type PredictionCorrectionContext,
   type PredictionCorrectionStats,
 } from './prediction-telemetry';
+
+export {
+  TELEMETRY_SCHEMA_VERSION,
+  PREDICTION_MODEL_VERSION,
+  GCP_PREDICTION_LOG_ID,
+  bucketTelemetryAmount,
+  sanitizeSignalVector,
+  buildTelemetryJsonPayload,
+  buildGcpCloudLoggingEntry,
+  buildGcpEntriesWriteRequest,
+  type PredictionTelemetryEventType,
+  type PredictionTelemetryInput,
+  type TelemetryJsonPayload,
+  type GcpCloudLoggingEntry,
+  type GcpEntriesWriteRequest,
+} from './prediction-telemetry-gcp-math';
+
+export {
+  recordModelTelemetryEvent,
+  getModelTelemetrySummary,
+  listUnsyncedTelemetryEvents,
+  buildPendingGcpLoggingBatch,
+  exportModelTelemetryGcpNdjson,
+  markTelemetryEventsSynced,
+  clearModelTelemetryEvents,
+  type ModelTelemetrySummary,
+  type StoredTelemetryEventRow,
+} from './prediction-telemetry-gcp';
 
 export {
   listCategories,
